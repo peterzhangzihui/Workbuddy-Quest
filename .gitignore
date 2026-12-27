@@ -1,0 +1,19 @@
+# 操作系统
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
+
+# 临时文件与日志
+*.log
+*.tmp
+tmp/
+dist/
+
+# 依赖与构建产物（本项目为纯静态，通常不会产生）
+node_modules/
+package-lock.json
