@@ -668,9 +668,20 @@ window.WQ_CONFIG = {
         decor: 'stage'
       }
     ],
-    ending: [
-      '四座学舍的灯全部亮起，毕业之门在你面前缓缓打开。',
-      '你已经能独立带着 Workbuddy 把一件事从需求做到交付——这就是完全掌握。'
-    ]
+
+    /* 毕业典礼（全通后触发；文案可自由替换） */
+    graduation: {
+      kicker: 'WORKBUDDY 学院 · 毕业典礼',
+      title: '恭喜毕业',
+      subtitle: '四座学舍全部通关，你已完全掌握 Workbuddy。',
+      certTitle: '毕业证书',
+      certBody: '已完成提示词、知识、自动化、交付四条能力线的全部十二层试炼，具备独立把一件事从需求做到交付的能力。',
+      certTo: '兹授予',
+      dean: 'Workbuddy 学院 · 院长',
+      seal: '完全掌握',
+      badgeName: '完全掌握勋章',
+      replay: '重播典礼',
+      back: '返回学院'
+    }
   }
 };

@@ -783,6 +783,7 @@ h1, h2, h3, p { margin: 0; }
 .ending-line { font-size: 12.5px; line-height: 1.75; color: #e8eefc; }
 
 .result-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.loot .result-actions, .defeat .result-actions { justify-content: center; }
 
 /* ================= 选角引导 ================= */
 .select-hint {
@@ -1027,6 +1028,316 @@ h1, h2, h3, p { margin: 0; }
   100% { transform: scale(1); opacity: 1; }
 }
 
+/* ================= 毕业荣誉入口（HUD 勋章 / 地图之门） ================= */
+.hud-medal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 197, 61, 0.55);
+  background: linear-gradient(135deg, rgba(255, 197, 61, 0.22), rgba(255, 138, 61, 0.12));
+  color: #ffe7a6;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  animation: medalGlow 2.2s ease-in-out infinite;
+  transition: transform 0.14s var(--ease), box-shadow 0.16s;
+}
+.hud-medal:hover { transform: translateY(-1px); }
+.hud-medal:active { transform: scale(0.96); }
+.hud-medal-svg { width: 18px; height: 18px; }
+@keyframes medalGlow {
+  0%, 100% { box-shadow: 0 0 10px rgba(255, 197, 61, 0.2); }
+  50% { box-shadow: 0 0 20px rgba(255, 197, 61, 0.55); }
+}
+
+.portal.is-ready { cursor: pointer; }
+.portal.is-ready .portal-core { animation: portalCore 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes portalCore { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.09); } }
+.portal-tip {
+  fill: #ffe7a6;
+  font-size: 11.5px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: rgba(6, 11, 22, 0.88);
+  stroke-width: 3px;
+  animation: breathe 2s ease-in-out infinite;
+}
+
+.btn-grad {
+  background: linear-gradient(135deg, #ffd24d, #ff9a2e);
+  color: #241500;
+  box-shadow: 0 12px 30px rgba(255, 160, 40, 0.4);
+  animation: lootPulse 1.6s ease-in-out infinite;
+}
+
+/* ================= 毕业典礼 ================= */
+.graduation {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  overflow: auto;
+  padding: 24px 20px;
+  background: #05080f;
+  animation: fadeIn 0.35s ease;
+}
+
+.grad-bg {
+  position: fixed;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(5, 8, 15, 0.46) 0%, rgba(5, 8, 15, 0.62) 46%, rgba(5, 8, 15, 0.9) 100%),
+    url('../assets/bg-grad.jpg') center/cover no-repeat;
+}
+
+.grad-rays {
+  position: fixed;
+  inset: -30% -10%;
+  background: conic-gradient(from 200deg at 50% 0%, transparent 0deg, rgba(255, 208, 110, 0.18) 12deg, transparent 28deg, transparent 332deg, rgba(255, 208, 110, 0.14) 348deg, transparent 360deg);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: gradRaySway 7s ease-in-out infinite alternate;
+}
+@keyframes gradRaySway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+
+.grad-confetti { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.confetti-piece {
+  position: absolute;
+  top: -8%;
+  display: block;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confettiFall linear infinite;
+}
+@keyframes confettiFall {
+  0% { transform: translateY(0) rotate(0); opacity: 0; }
+  8% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(118vh) rotate(680deg); opacity: 0; }
+}
+
+.grad-inner {
+  position: relative;
+  z-index: 2;
+  margin: auto;
+  width: min(1040px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  align-items: center;
+  gap: 24px 34px;
+  text-align: center;
+}
+
+.grad-left { display: grid; justify-items: center; gap: 10px; }
+
+.grad-kicker {
+  margin: 0;
+  font-size: 11.5px;
+  letter-spacing: 0.28em;
+  color: #ffe7a6;
+  opacity: 0;
+  animation: gradUp 0.6s var(--ease) 0.1s forwards;
+}
+
+.grad-medal {
+  position: relative;
+  width: 168px;
+  height: 200px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  animation: medalIn 0.85s cubic-bezier(0.2, 1.3, 0.4, 1) 0.15s forwards;
+}
+.grad-medal-svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 26px rgba(255, 197, 61, 0.55)) drop-shadow(0 14px 20px rgba(0, 0, 0, 0.55));
+  animation: medalFloat 3.4s ease-in-out 1.1s infinite;
+}
+@keyframes medalIn {
+  0% { opacity: 0; transform: scale(0.2) rotate(-38deg); }
+  70% { opacity: 1; transform: scale(1.1) rotate(6deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes medalFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+
+.grad-medal-shine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.65) 50%, transparent 60%) no-repeat;
+  background-size: 260% 100%;
+  background-position: 130% 0;
+  -webkit-mask: radial-gradient(ellipse 37.5% 31% at 50% 61.8%, #000 0 96%, transparent 100%);
+  mask: radial-gradient(ellipse 37.5% 31% at 50% 61.8%, #000 0 96%, transparent 100%);
+  animation: shineSweep 3.6s ease-in-out 1.3s infinite;
+}
+@keyframes shineSweep {
+  0% { background-position: 130% 0; }
+  45%, 100% { background-position: -30% 0; }
+}
+
+.grad-title {
+  margin: 0;
+  font-size: clamp(38px, 5.6vw, 62px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding-left: 0.08em;
+  line-height: 1.05;
+  background: linear-gradient(100deg, #fff3c4 0%, #ffd24d 26%, #fff8de 50%, #ffc53d 74%, #ffe9a8 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(255, 197, 61, 0.35));
+  opacity: 0;
+  animation: gradUp 0.7s var(--ease) 0.55s forwards, titleShimmer 4s linear 1.4s infinite;
+}
+@keyframes titleShimmer { from { background-position: 0% 0; } to { background-position: 220% 0; } }
+@keyframes gradUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.grad-sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: #c9d5ea;
+  opacity: 0;
+  animation: gradUp 0.6s var(--ease) 0.75s forwards;
+}
+
+.grad-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; width: 100%; }
+.gstat {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 197, 61, 0.28);
+  background: rgba(12, 18, 32, 0.72);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  animation: gradUp 0.5s var(--ease) 0.95s forwards;
+}
+.gstat:nth-child(2) { animation-delay: 1.05s; }
+.gstat:nth-child(3) { animation-delay: 1.15s; }
+.gstat:nth-child(4) { animation-delay: 1.25s; }
+.gstat-label { font-size: 11px; color: #93a4c2; }
+.gstat-value { font-size: 20px; font-weight: 800; color: #fff3c4; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.gstat-value i { font-style: normal; font-size: 11px; font-weight: 600; color: #8b9bb8; }
+
+.grad-badges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; width: 100%; }
+.gbadge { display: grid; justify-items: center; gap: 4px; opacity: 0; animation: badgePop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) forwards; }
+@keyframes badgePop {
+  0% { opacity: 0; transform: scale(0.4) translateY(10px); }
+  70% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.badge-svg { width: 46px; height: 46px; filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bc) 55%, transparent)); }
+.gbadge-name { font-size: 11px; color: #c9d5ea; white-space: nowrap; }
+
+/* ---------------- 毕业证书 ---------------- */
+.grad-cert {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  padding: 28px 26px 22px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 197, 61, 0.55);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 197, 61, 0.14), transparent 60%),
+    linear-gradient(180deg, rgba(24, 20, 10, 0.94), rgba(13, 13, 14, 0.96));
+  box-shadow: 0 0 0 5px rgba(255, 197, 61, 0.08), 0 24px 60px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(255, 197, 61, 0.08);
+  opacity: 0;
+  animation: certIn 0.8s var(--ease) 0.85s forwards;
+}
+.grad-cert::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 197, 61, 0.3);
+  pointer-events: none;
+}
+@keyframes certIn {
+  from { opacity: 0; transform: translateX(26px) rotate(1.2deg); }
+  to { opacity: 1; transform: translateX(0) rotate(0); }
+}
+.cert-kicker { margin: 0; font-size: 10px; letter-spacing: 0.3em; color: #b79a56; }
+.cert-title {
+  margin: 2px 0 0;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #ffe9a8;
+}
+.cert-to { margin: 0; font-size: 11.5px; color: #a99a78; }
+.cert-name {
+  margin: 0;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #fff3c4;
+  line-height: 1.2;
+  padding: 0 22px 6px;
+  border-bottom: 1px solid rgba(255, 197, 61, 0.35);
+}
+.cert-meta { margin: 0; font-size: 11.5px; font-weight: 700; color: #ffd76a; }
+.cert-body { margin: 4px 0 0; font-size: 12.5px; line-height: 1.85; color: #c9c2b0; max-width: 360px; }
+.cert-foot { width: 100%; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 0 6px; }
+.cert-dean { font-size: 11.5px; color: #a99a78; }
+.cert-seal {
+  width: 84px;
+  height: 84px;
+  flex: 0 0 84px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 3px double #e2513f;
+  color: #ff6a56;
+  box-shadow: 0 0 14px rgba(226, 81, 63, 0.25);
+  opacity: 0;
+  transform: rotate(-14deg) scale(1.7);
+  animation: sealStamp 0.42s cubic-bezier(0.2, 1.4, 0.4, 1) 1.7s forwards;
+}
+.cert-seal span {
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  writing-mode: vertical-rl;
+  line-height: 1.15;
+}
+@keyframes sealStamp {
+  0% { opacity: 0; transform: rotate(-14deg) scale(1.7); }
+  70% { opacity: 1; transform: rotate(-14deg) scale(0.92); }
+  100% { opacity: 1; transform: rotate(-14deg) scale(1); }
+}
+
+.grad-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  opacity: 0;
+  animation: gradUp 0.6s var(--ease) 1.15s forwards;
+}
+.grad-actions .btn-primary {
+  background: linear-gradient(135deg, #ffd24d, #ff9a2e);
+  color: #241500;
+  box-shadow: 0 12px 30px rgba(255, 160, 40, 0.4);
+}
+.grad-actions .btn-primary:hover { box-shadow: 0 14px 36px rgba(255, 160, 40, 0.55); }
+
 /* ================= 交互反馈 ================= */
 .btn-primary:active:not(:disabled),
 .chip-btn:active:not(.is-static),
@@ -1047,6 +1358,9 @@ h1, h2, h3, p { margin: 0; }
   .floor-name { min-height: 0; }
   .rune-grid { grid-template-columns: minmax(0, 1fr); }
   .rune { min-height: 0; }
+  .grad-inner { grid-template-columns: minmax(0, 1fr); max-width: 620px; }
+  .grad-cert { justify-self: center; width: min(440px, 100%); }
+  .grad-medal { width: 140px; height: 168px; }
 }
 
 @media (max-width: 720px) {
@@ -1065,4 +1379,9 @@ h1, h2, h3, p { margin: 0; }
   .bubble { left: 4%; right: 4%; bottom: 8px; padding: 10px; }
   .bubble-text { font-size: 12.5px; }
   .bstar { font-size: 32px; }
+  .graduation { padding: 18px 12px; }
+  .grad-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grad-badges { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .grad-cert { padding: 24px 16px 18px; }
+  .cert-name { font-size: 30px; }
 }
