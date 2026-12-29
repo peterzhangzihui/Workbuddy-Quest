@@ -558,28 +558,35 @@ window.WQ_CONFIG = {
     {
       id: 'scholar',
       name: '林知远',
-      role: '博学派 · 记录官',
+      style: '求知流',
       color: '#4f8cff',
       accent: '#9dc0ff',
-      passive: { name: '温故知新', desc: '每次通关额外获得 20% 经验' },
+      tag: '升级最快',
+      perk: '经验 +20%',
+      desc: '每通过 1 层，经验多拿 20%，等级涨得更快。',
       bonus: { xpRate: 1.2 }
     },
     {
       id: 'maker',
       name: '周砚',
-      role: '工坊派 · 机械师',
+      style: '稳健流',
       color: '#f5b942',
       accent: '#ffd98a',
-      passive: { name: '坚固护甲', desc: '每场战斗可抵消 1 次反击' },
+      tag: '能挡 1 次错',
+      perk: '护甲 1 次',
+      desc: '答错时先被护甲挡掉，这一次不掉心。',
       bonus: { shield: 1 }
     },
     {
       id: 'speaker',
       name: '苏言',
-      role: '表达派 · 主讲人',
+      style: '从容流',
       color: '#31d68f',
       accent: '#8ff0c6',
-      passive: { name: '临场不惧', desc: '每场战斗多 1 颗心' },
+      tag: '推荐新手',
+      perk: '多 1 颗心',
+      desc: '每场战斗多 1 颗心，答错更不容易被击退。',
+      recommended: true,
       bonus: { hearts: 1 }
     }
   ],
