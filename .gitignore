@@ -17,3 +17,6 @@ dist/
 # 依赖与构建产物（本项目为纯静态，通常不会产生）
 node_modules/
 package-lock.json
+
+# 打包生成的单文件版本（发给别人试玩用，不纳入仓库）
+Workbuddy-Quest-单文件版.html

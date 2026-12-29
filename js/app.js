@@ -299,7 +299,7 @@
   // 场景装饰 → 背景图文件名
   function decorImage(decor) {
     var map = { hall: 'scene-hall.jpg', library: 'scene-library.jpg', workshop: 'scene-workshop.jpg', stage: 'scene-theater.jpg' };
-    return map[decor] || 'scene-hall.jpg';
+    return 'assets/' + (map[decor] || 'scene-hall.jpg');
   }
 
   /* ---------------- 屏幕切换 ---------------- */
@@ -506,7 +506,7 @@
       + '</div>'
       + '<span class="chip-btn is-static">守卫 · ' + esc(r.guardian.name) + '</span>'
       + '</header>'
-      + '<div class="scene-art" style="background-image:url(\'assets/' + decorImage(r.decor) + '\')">'
+      + '<div class="scene-art" style="background-image:url(\'' + decorImage(r.decor) + '\')">'
       + '<div class="art-tint"></div>'
       + '<div class="art-vignette"></div>'
       + '<div class="art-rays"></div>'
