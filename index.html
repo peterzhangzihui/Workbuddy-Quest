@@ -3,69 +3,83 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Workbuddy Quest · 能力闯关</title>
+<title>Workbuddy Quest · 学院闯关</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div class="app">
 
-  <!-- ============ 玩家状态条 ============ -->
-  <header class="card hud">
-    <div class="hud-top">
-      <div class="player">
-        <div class="avatar" id="avatar">
-          <span class="avatar-lv" id="avatar-lv">1</span>
-          <span class="avatar-tag">LV</span>
+<!-- ================= 标题屏 ================= -->
+<section class="screen screen-title" id="screen-title">
+  <div class="title-glow"></div>
+  <div class="title-inner">
+    <p class="title-kicker">WORKBUDDY 学院 · 能力闯关</p>
+    <h1 class="title-main">Workbuddy<br><span>Quest</span></h1>
+    <p class="title-sub" id="title-sub"></p>
+    <div class="title-actions">
+      <button type="button" class="btn-primary btn-lg" id="btn-start">开始冒险</button>
+      <button type="button" class="btn-ghost" id="btn-continue" hidden>继续上次进度</button>
+    </div>
+    <p class="title-foot" id="title-foot"></p>
+  </div>
+</section>
+
+<!-- ================= 选择角色 ================= -->
+<section class="screen screen-select" id="screen-select" hidden>
+  <div class="select-inner">
+    <p class="title-kicker">第一步 · 选择你的见习生</p>
+    <h2 class="select-title">三种入门风格，被动各不相同</h2>
+    <div class="chars" id="chars"></div>
+    <div class="select-foot">
+      <button type="button" class="btn-ghost" id="btn-back-title">返回标题</button>
+      <button type="button" class="btn-primary" id="btn-enter-school" disabled>进入学院</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 世界地图 ================= -->
+<section class="screen screen-map" id="screen-map" hidden>
+  <header class="hud">
+    <div class="hud-left">
+      <div class="avatar" id="hud-avatar"></div>
+      <div class="hud-id">
+        <div class="hud-name-row">
+          <span class="hud-name" id="hud-name">见习生</span>
+          <span class="hud-lv" id="hud-lv">Lv.1</span>
+          <span class="hud-title" id="hud-title">新手</span>
         </div>
-        <div class="player-id">
-          <div class="player-row">
-            <span class="player-title" id="player-title">新手</span>
-            <span class="notice-tag" id="content-notice"></span>
-          </div>
-          <p class="player-sub" id="app-subtitle"></p>
-        </div>
-      </div>
-      <div class="hud-actions">
-        <button type="button" class="chip-btn" id="btn-sound">音效：开</button>
-        <button type="button" class="chip-btn" id="btn-reset">重置进度</button>
+        <p class="hud-passive" id="hud-passive"></p>
       </div>
     </div>
-
     <div class="hud-stats">
-      <div class="mini">
-        <span class="mini-label">总能力分</span>
-        <span class="mini-value"><b id="stat-score">0</b><i id="stat-score-max">/ 2400</i></span>
-      </div>
-      <div class="mini">
-        <span class="mini-label">广度 · 已通关线</span>
-        <span class="mini-value"><b id="stat-breadth">0</b><i id="stat-breadth-max">/ 4</i></span>
-      </div>
-      <div class="mini">
-        <span class="mini-label">深度 · 平均级别</span>
-        <span class="mini-value"><b id="stat-depth">0.0</b><i>/ 3</i></span>
-      </div>
-      <div class="mini">
-        <span class="mini-label">累计星级</span>
-        <span class="mini-value"><b id="stat-stars">0</b><i id="stat-stars-max">/ 36</i></span>
-      </div>
+      <div class="mini"><span class="mini-label">总能力分</span><span class="mini-value"><b id="stat-score">0</b><i id="stat-score-max">/ 2400</i></span></div>
+      <div class="mini"><span class="mini-label">已通关</span><span class="mini-value"><b id="stat-cleared">0</b><i id="stat-cleared-max">/ 12</i></span></div>
+      <div class="mini"><span class="mini-label">星级</span><span class="mini-value"><b id="stat-stars">0</b><i id="stat-stars-max">/ 36</i></span></div>
+      <div class="mini"><span class="mini-label">广度 · 已通关线</span><span class="mini-value"><b id="stat-breadth">0</b><i id="stat-breadth-max">/ 4</i></span></div>
     </div>
-
-    <div class="xp-row">
-      <span class="xp-level">Lv.<b id="xp-level">1</b></span>
+    <div class="hud-xp">
+      <span class="xp-level" id="xp-level">Lv.1</span>
       <div class="xp-track"><div class="xp-fill" id="xp-fill"></div></div>
       <span class="xp-text" id="xp-text">0 / 60 XP</span>
+      <button type="button" class="chip-btn" id="btn-sound">音效：开</button>
+      <button type="button" class="chip-btn" id="btn-reset">重置</button>
     </div>
   </header>
 
-  <!-- ============ 技能轨道地图 ============ -->
-  <main class="tracks" id="tracks"></main>
+  <div class="map-wrap">
+    <div class="map-head">
+      <div>
+        <h2 class="map-title" id="map-title"></h2>
+        <p class="map-tagline" id="map-tagline"></p>
+      </div>
+      <p class="map-hint">点击学舍，人物会走过去</p>
+    </div>
+    <div class="map-canvas" id="map-canvas"></div>
+  </div>
+</section>
 
-  <footer class="foot" id="foot"></footer>
-</div>
-
-<!-- ============ 全屏挑战层 ============ -->
+<!-- ================= 场景 / 战斗 / 结算 弹层 ================= -->
 <div class="overlay" id="overlay" hidden>
-  <div class="stage card" id="stage"></div>
+  <div class="panel" id="panel"></div>
 </div>
 
 <script src="js/config.js"></script>

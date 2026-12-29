@@ -549,5 +549,121 @@ window.WQ_CONFIG = {
         }
       ]
     }
-  ]
+  ],
+
+  /* ============================================================
+   * 游戏世界：可玩角色 / 学院地图 / 守卫 / 剧情
+   * ============================================================ */
+  characters: [
+    {
+      id: 'scholar',
+      name: '林知远',
+      role: '博学派 · 记录官',
+      color: '#4f8cff',
+      accent: '#9dc0ff',
+      passive: { name: '温故知新', desc: '每次通关额外获得 20% 经验' },
+      bonus: { xpRate: 1.2 }
+    },
+    {
+      id: 'maker',
+      name: '周砚',
+      role: '工坊派 · 机械师',
+      color: '#f5b942',
+      accent: '#ffd98a',
+      passive: { name: '坚固护甲', desc: '每场战斗可抵消 1 次反击' },
+      bonus: { shield: 1 }
+    },
+    {
+      id: 'speaker',
+      name: '苏言',
+      role: '表达派 · 主讲人',
+      color: '#31d68f',
+      accent: '#8ff0c6',
+      passive: { name: '临场不惧', desc: '每场战斗多 1 颗心' },
+      bonus: { hearts: 1 }
+    }
+  ],
+
+  battle: {
+    baseHearts: 3,          // 玩家基础心数
+    enemyHpPerQuestion: 1,  // 每答对一题扣守卫 1 血（守卫总血量 = 题目数）
+    runeStars: { 3: 3, 2: 2, 1: 1, 0: 0 } // 点亮铭文数 → 星级
+  },
+
+  world: {
+    name: 'Workbuddy 学院',
+    tagline: '四座学舍，十二层试炼，一条从新手到完全掌握的路。',
+    start: { x: 500, y: 348 },
+    portal: { name: '毕业之门', desc: '点亮全部 12 层试炼后开启' },
+    regions: [
+      {
+        id: 'hall',
+        lineId: 'prompt',
+        building: 'hall',
+        name: '对话讲堂',
+        x: 208,
+        y: 168,
+        guardian: { name: '含糊怪', desc: '专挑说不清的需求下手' },
+        npc: { name: '向导·阿墨', role: '学院向导' },
+        intro: [
+          '欢迎来到对话讲堂，见习生。这里教的第一课只有一句：把话说清楚。',
+          '门前的「含糊怪」靠模糊需求为生。用清晰的指令击退它，这条能力轨道就会亮起。'
+        ],
+        clearLine: '讲堂的灯亮了。指令清楚，输出才会听话。',
+        decor: 'hall'
+      },
+      {
+        id: 'library',
+        lineId: 'knowledge',
+        building: 'library',
+        name: '藏知阁',
+        x: 792,
+        y: 168,
+        guardian: { name: '臆想兽', desc: '最爱编造资料里没有的内容' },
+        npc: { name: '守阁人·青禾', role: '知识与档案' },
+        intro: [
+          '藏知阁里堆着学院全部的原始资料，可惜大多没人整理过。',
+          '「臆想兽」会把查不到的东西说得像真的。记住：先给资料，再要答案。'
+        ],
+        clearLine: '书架开始自动归位。有据可查，才算知识。',
+        decor: 'library'
+      },
+      {
+        id: 'workshop',
+        lineId: 'automation',
+        building: 'workshop',
+        name: '齿轮工坊',
+        x: 208,
+        y: 556,
+        guardian: { name: '重复之锁', desc: '把学徒锁在同一件重复劳动上' },
+        npc: { name: '工头·铁山', role: '流程与自动化' },
+        intro: [
+          '工坊的齿轮昼夜不歇，学徒们被同一件重复劳动拴了三年。',
+          '「重复之锁」不怕力气，只服流程。把它拆开，你就自由了。'
+        ],
+        clearLine: '齿轮开始自己转。流程一旦固定，人就不用重复。',
+        decor: 'workshop'
+      },
+      {
+        id: 'theater',
+        lineId: 'delivery',
+        building: 'stage',
+        name: '交付剧场',
+        x: 792,
+        y: 556,
+        guardian: { name: '返工幽灵', desc: '每逢交付就冒出来挑毛病' },
+        npc: { name: '剧务·南星', role: '协作与交付' },
+        intro: [
+          '交付剧场是最后一站。台下坐着的观众，只认能验收的成果。',
+          '「返工幽灵」专挑缺要素、口径乱的交付物。按标准出手，它无处遁形。'
+        ],
+        clearLine: '幕布为你拉开。能验收，才叫交付。',
+        decor: 'stage'
+      }
+    ],
+    ending: [
+      '四座学舍的灯全部亮起，毕业之门在你面前缓缓打开。',
+      '你已经能独立带着 Workbuddy 把一件事从需求做到交付——这就是完全掌握。'
+    ]
+  }
 };

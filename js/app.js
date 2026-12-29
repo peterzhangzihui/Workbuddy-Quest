@@ -1,18 +1,32 @@
 /* ============================================================
- * Workbuddy Quest · 游戏逻辑（一题一屏 / 即时判定 / 连击 / 星级）
- * 依赖：js/config.js（全部文案 / 关卡 / 题目 / 数值规则）
+ * Workbuddy Quest · 学院闯关（地图 / 角色 / 场景 / 剧情 / 战斗 / 升级）
+ * 依赖：js/config.js
  * ============================================================ */
 (function () {
   'use strict';
 
   var CFG = window.WQ_CONFIG;
   var TIER = CFG.tierMeta;
-  var STORE_KEY = 'workbuddy-quest:v2';
+  var STORE = 'workbuddy-quest:v3';
 
-  var state = { scores: {}, stars: {}, muted: false };
-  var session = null;
+  var state = {
+    characterId: null,
+    scores: {},
+    stars: {},
+    muted: false,
+    seen: {},
+    pos: { x: CFG.world.start.x, y: CFG.world.start.y }
+  };
 
-  /* ---------------- 小工具 ---------------- */
+  var ui = {
+    region: null,     // 当前场景区域 id
+    stage: 'scene',   // scene | battle | runes | result | defeat
+    battle: null,     // 战斗会话
+    dialog: null,     // 剧情对白 { lines, i }
+    pickedChar: null
+  };
+
+  /* ---------------- 基础工具 ---------------- */
   function el(id) { return document.getElementById(id); }
   function qs(sel, root) { return (root || document).querySelector(sel); }
   function esc(s) {
@@ -20,7 +34,6 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function starStr(n) {
     n = Math.max(0, Math.min(3, n || 0));
     return new Array(n + 1).join('★') + new Array(3 - n + 1).join('☆');
@@ -29,28 +42,35 @@
   /* ---------------- 存储 ---------------- */
   function loadProgress() {
     try {
-      var raw = window.localStorage.getItem(STORE_KEY);
+      var raw = window.localStorage.getItem(STORE);
       if (!raw) return;
       var d = JSON.parse(raw);
-      if (d && d.scores && typeof d.scores === 'object') state.scores = d.scores;
-      if (d && d.stars && typeof d.stars === 'object') state.stars = d.stars;
-      state.muted = !!(d && d.muted);
-    } catch (e) { /* 存储不可用时按空进度运行 */ }
+      if (!d) return;
+      if (d.characterId) state.characterId = d.characterId;
+      if (d.scores) state.scores = d.scores;
+      if (d.stars) state.stars = d.stars;
+      if (d.seen) state.seen = d.seen;
+      if (d.pos && typeof d.pos.x === 'number') state.pos = d.pos;
+      state.muted = !!d.muted;
+    } catch (e) { /* 无存储时按新游戏运行 */ }
   }
 
   function saveProgress() {
     try {
-      window.localStorage.setItem(STORE_KEY, JSON.stringify({
-        version: 2,
+      window.localStorage.setItem(STORE, JSON.stringify({
+        version: 3,
+        characterId: state.characterId,
         scores: state.scores,
         stars: state.stars,
+        seen: state.seen,
+        pos: state.pos,
         muted: state.muted,
         updatedAt: new Date().toISOString()
       }));
-    } catch (e) { /* 隐私模式等场景下不可写，忽略 */ }
+    } catch (e) { /* 忽略 */ }
   }
 
-  /* ---------------- 音效（WebAudio 合成，无外部资源） ---------------- */
+  /* ---------------- 音效 ---------------- */
   var Audio = (function () {
     var ctx = null;
     function ac() {
@@ -78,302 +98,431 @@
     return {
       unlock: function () { var c = ac(); if (c && c.state === 'suspended') c.resume(); },
       click: function () { beep(520, 0.06, 'triangle', 0.05); },
-      swoosh: function () { beep(300, 0.09, 'sine', 0.04); beep(470, 0.08, 'sine', 0.03, 0.06); },
-      correct: function (combo) {
-        var base = 620 + Math.min(combo || 1, 5) * 70;
-        beep(base, 0.09, 'triangle', 0.08);
-        beep(base * 1.5, 0.12, 'triangle', 0.055, 0.07);
-      },
-      wrong: function () { beep(190, 0.16, 'sawtooth', 0.06); beep(140, 0.2, 'sawtooth', 0.05, 0.08); },
-      timeout: function () { beep(300, 0.12, 'square', 0.05); beep(200, 0.18, 'square', 0.05, 0.12); },
-      tile: function (on) { beep(on ? 780 : 420, 0.05, 'sine', 0.05); },
-      star: function (i) { beep(700 + i * 170, 0.14, 'triangle', 0.07, i * 0.13); },
-      pass: function () { [523, 659, 784, 1047].forEach(function (f, i) { beep(f, 0.18, 'triangle', 0.07, i * 0.1); }); },
-      fail: function () { [400, 320, 240].forEach(function (f, i) { beep(f, 0.16, 'sine', 0.05, i * 0.1); }); }
+      step: function () { beep(320, 0.05, 'sine', 0.03); },
+      enter: function () { beep(280, 0.1, 'sine', 0.045); beep(420, 0.1, 'sine', 0.035, 0.08); },
+      hit: function () { beep(180, 0.09, 'square', 0.06); beep(90, 0.16, 'square', 0.05, 0.05); },
+      block: function () { beep(700, 0.07, 'triangle', 0.05); beep(520, 0.09, 'triangle', 0.04, 0.06); },
+      hurt: function () { beep(150, 0.16, 'sawtooth', 0.07); },
+      rune: function (on) { beep(on ? 780 : 420, 0.05, 'sine', 0.05); },
+      win: function () { [523, 659, 784, 1047].forEach(function (f, i) { beep(f, 0.18, 'triangle', 0.07, i * 0.1); }); },
+      lose: function () { [420, 320, 220].forEach(function (f, i) { beep(f, 0.18, 'sine', 0.05, i * 0.1); }); },
+      star: function (i) { beep(720 + i * 170, 0.13, 'triangle', 0.07, i * 0.12); }
     };
   })();
 
   /* ---------------- 数据查询 ---------------- */
+  function character() {
+    for (var i = 0; i < CFG.characters.length; i++) {
+      if (CFG.characters[i].id === state.characterId) return CFG.characters[i];
+    }
+    return null;
+  }
+  function findLine(lineId) {
+    for (var i = 0; i < CFG.lines.length; i++) if (CFG.lines[i].id === lineId) return CFG.lines[i];
+    return null;
+  }
+  function regionById(id) {
+    for (var i = 0; i < CFG.world.regions.length; i++) if (CFG.world.regions[i].id === id) return CFG.world.regions[i];
+    return null;
+  }
   function findLevel(levelId) {
     for (var i = 0; i < CFG.lines.length; i++) {
       var line = CFG.lines[i];
       for (var j = 0; j < line.levels.length; j++) {
-        if (line.levels[j].id === levelId) {
-          return { line: line, level: line.levels[j], index: j, lineIndex: i };
-        }
+        if (line.levels[j].id === levelId) return { line: line, level: line.levels[j], index: j };
       }
     }
     return null;
   }
-
-  function allLevels() {
-    var out = [];
-    CFG.lines.forEach(function (line) {
-      line.levels.forEach(function (lv) { out.push({ line: line, level: lv }); });
-    });
-    return out;
+  function regionLine(region) { return findLine(region.lineId); }
+  function clearedOf(region) {
+    var line = regionLine(region);
+    return line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
   }
-
-  function maxScoreOf(tier) { return CFG.scoring.baseByTier[tier]; }
   function isCleared(id) { return typeof state.scores[id] === 'number'; }
   function isUnlocked(line, idx) { return idx === 0 || isCleared(line.levels[idx - 1].id); }
 
-  function maxTotal() {
-    return allLevels().reduce(function (a, it) { return a + maxScoreOf(it.level.tier); }, 0);
+  function allLevels() {
+    var out = [];
+    CFG.lines.forEach(function (line) { line.levels.forEach(function (lv) { out.push({ line: line, level: lv }); }); });
+    return out;
   }
+  function maxScoreOf(tier) { return CFG.scoring.baseByTier[tier]; }
+  function maxTotal() { return allLevels().reduce(function (a, it) { return a + maxScoreOf(it.level.tier); }, 0); }
   function totalScore() {
     return allLevels().reduce(function (a, it) { return a + (isCleared(it.level.id) ? state.scores[it.level.id] : 0); }, 0);
+  }
+  function totalStars() {
+    return allLevels().reduce(function (a, it) { return a + (state.stars[it.level.id] || 0); }, 0);
+  }
+  function clearedCount() {
+    return allLevels().filter(function (it) { return isCleared(it.level.id); }).length;
   }
   function breadthCount() {
     return CFG.lines.filter(function (line) {
       return line.levels.some(function (lv) { return isCleared(lv.id); });
     }).length;
   }
-  function depthAvg() {
-    if (!CFG.lines.length) return 0;
-    var sum = 0;
-    CFG.lines.forEach(function (line) {
-      sum += line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
-    });
-    return sum / CFG.lines.length;
-  }
-  function totalStars() {
-    return allLevels().reduce(function (a, it) { return a + (state.stars[it.level.id] || 0); }, 0);
-  }
-  function starFor(ratio) {
-    var list = CFG.scoring.stars;
-    for (var i = 0; i < list.length; i++) {
-      if (ratio + 1e-9 >= list[i].min) return list[i].count;
-    }
-    return 0;
-  }
-  function xpOf(levelId) {
-    if (!isCleared(levelId)) return 0;
-    return Math.round(state.scores[levelId] / 10) + (state.stars[levelId] || 0) * 10;
-  }
   function totalXp() {
-    return allLevels().reduce(function (a, it) { return a + xpOf(it.level.id); }, 0);
+    return allLevels().reduce(function (a, it) {
+      if (!isCleared(it.level.id)) return a;
+      return a + Math.round(state.scores[it.level.id] / 10) + (state.stars[it.level.id] || 0) * 10;
+    }, 0);
   }
-  function playerLevel(xp) {
-    return Math.floor(xp / CFG.leveling.xpPerLevel) + 1;
-  }
+  function playerLevel(xp) { return Math.floor(xp / CFG.leveling.xpPerLevel) + 1; }
   function titleOf(lv) {
     var titles = CFG.leveling.titles;
-    for (var i = 0; i < titles.length; i++) {
-      if (lv >= titles[i].min) return titles[i].name;
-    }
+    for (var i = 0; i < titles.length; i++) if (lv >= titles[i].min) return titles[i].name;
     return titles[titles.length - 1].name;
   }
+  function allCleared() { return clearedCount() === allLevels().length; }
 
-  function animateNumber(node, to) {
-    var from = parseInt(node.textContent.replace(/[^\d-]/g, ''), 10);
-    if (isNaN(from)) from = 0;
-    if (from === to) { node.textContent = String(to); return; }
-    var start = (window.performance && performance.now) ? performance.now() : Date.now();
-    var dur = 620;
-    function frame(t) {
-      var now = (window.performance && performance.now) ? performance.now() : Date.now();
-      var p = Math.min(1, (now - start) / dur);
-      var eased = 1 - Math.pow(1 - p, 3);
-      node.textContent = String(Math.round(from + (to - from) * eased));
-      if (p < 1) requestAnimationFrame(frame);
+  /* ---------------- SVG 生成 ---------------- */
+  function avatarSVG(color, accent, cls) {
+    return '<svg viewBox="0 0 80 96" class="' + (cls || '') + '" aria-hidden="true">'
+      + '<ellipse cx="40" cy="90" rx="20" ry="5" fill="rgba(0,0,0,0.45)"/>'
+      + '<path d="M40 32 L62 46 L57 84 Q40 92 23 84 L18 46 Z" fill="' + color + '" opacity="0.92"/>'
+      + '<path d="M40 32 L52 39 L40 60 L28 39 Z" fill="' + accent + '" opacity="0.35"/>'
+      + '<circle cx="40" cy="24" r="14" fill="' + accent + '"/>'
+      + '<circle cx="34.5" cy="24" r="1.9" fill="#0b1220"/>'
+      + '<circle cx="45.5" cy="24" r="1.9" fill="#0b1220"/>'
+      + '<path d="M35 30 Q40 33 45 30" stroke="#0b1220" stroke-width="1.6" fill="none" stroke-linecap="round"/>'
+      + '<path d="M26 18 Q40 4 54 18" stroke="' + color + '" stroke-width="4" fill="none" stroke-linecap="round"/>'
+      + '</svg>';
+  }
+
+  function guardianSVG(color) {
+    return '<svg viewBox="0 0 96 100" aria-hidden="true">'
+      + '<ellipse cx="48" cy="92" rx="24" ry="5" fill="rgba(0,0,0,0.45)"/>'
+      + '<path d="M48 10 C72 10 84 32 84 52 C84 78 68 90 48 90 C28 90 12 78 12 52 C12 32 24 10 48 10 Z" fill="' + color + '" opacity="0.85"/>'
+      + '<path d="M24 18 L18 2 L34 10 Z" fill="' + color + '" opacity="0.7"/>'
+      + '<path d="M72 18 L78 2 L62 10 Z" fill="' + color + '" opacity="0.7"/>'
+      + '<circle cx="37" cy="46" r="7" fill="#08101d"/>'
+      + '<circle cx="61" cy="46" r="7" fill="#08101d"/>'
+      + '<circle cx="39" cy="44" r="2.2" fill="#fff" opacity="0.85"/>'
+      + '<circle cx="63" cy="44" r="2.2" fill="#fff" opacity="0.85"/>'
+      + '<path d="M34 66 Q48 74 62 66" stroke="#08101d" stroke-width="4" fill="none" stroke-linecap="round"/>'
+      + '</svg>';
+  }
+
+  function buildingSVG(kind, color) {
+    var base = '<rect x="-56" y="-64" width="112" height="64" rx="8" fill="#0f1a2c" stroke="' + color + '" stroke-opacity="0.5"/>';
+    var roof = '';
+    var extra = '';
+    if (kind === 'hall') {
+      roof = '<polygon points="0,-110 -66,-64 66,-64" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      extra = '<rect x="-13" y="-34" width="26" height="34" rx="3" fill="' + color + '" fill-opacity="0.55"/>'
+        + '<rect x="-42" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.35"/>'
+        + '<rect x="24" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.35"/>';
+    } else if (kind === 'library') {
+      roof = '<path d="M-42,-64 Q0,-120 42,-64 Z" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      extra = '<rect x="-40" y="-52" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>'
+        + '<rect x="-40" y="-38" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>'
+        + '<rect x="-40" y="-24" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>';
+    } else if (kind === 'workshop') {
+      roof = '<polygon points="-56,-64 56,-64 40,-94 -40,-94" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      extra = '<circle cx="0" cy="-112" r="16" fill="none" stroke="' + color + '" stroke-width="5" stroke-dasharray="6 5"/>'
+        + '<circle cx="0" cy="-112" r="5" fill="' + color + '"/>'
+        + '<rect x="-38" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.35"/>'
+        + '<rect x="22" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.35"/>';
+    } else {
+      roof = '<path d="M-58,-64 Q0,-126 58,-64 Z" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      extra = '<line x1="0" y1="-124" x2="0" y2="-142" stroke="' + color + '" stroke-width="3"/>'
+        + '<polygon points="0,-142 24,-134 0,-126" fill="' + color + '"/>'
+        + '<path d="M-30,-64 L-30,-20 Q0,-4 30,-20 L30,-64 Z" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-opacity="0.4"/>';
     }
-    requestAnimationFrame(frame);
+    return base + roof + extra;
+  }
+
+  /* ---------------- 屏幕切换 ---------------- */
+  function showScreen(name) {
+    el('screen-title').hidden = name !== 'title';
+    el('screen-select').hidden = name !== 'select';
+    el('screen-map').hidden = name !== 'map';
+    window.scrollTo(0, 0);
   }
 
   /* ============================================================
-   * 技能轨道星图
+   * 标题屏
    * ============================================================ */
-  function trackHTML(line, li) {
-    var clearedCount = line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
-    var starsInLine = line.levels.reduce(function (a, lv) { return a + (state.stars[lv.id] || 0); }, 0);
-    var currentIdx = -1;
-    line.levels.forEach(function (lv, i) {
-      if (currentIdx < 0 && !isCleared(lv.id) && isUnlocked(line, i)) currentIdx = i;
-    });
+  function renderTitle() {
+    el('title-sub').textContent = CFG.world.tagline;
+    el('title-foot').textContent = CFG.meta.contentNotice;
+    var hasSave = !!state.characterId;
+    el('btn-continue').hidden = !hasSave;
+    if (hasSave) {
+      var ch = character();
+      el('btn-continue').textContent = '继续：' + (ch ? ch.name : '见习生') + ' · Lv.' + playerLevel(totalXp());
+    }
+    el('btn-start').textContent = hasSave ? '重新开始' : '开始冒险';
+  }
 
-    var nodes = line.levels.map(function (lv, i) {
-      var cleared = isCleared(lv.id);
-      var unlocked = isUnlocked(line, i);
-      var cls = cleared ? 'is-cleared' : (unlocked ? (i === currentIdx ? 'is-current' : 'is-open') : 'is-locked');
-      var meta;
-      if (cleared) {
-        meta = '<span class="pnode-stars">' + starStr(state.stars[lv.id]) + '</span>'
-          + '<span class="pnode-score">' + state.scores[lv.id] + ' 分</span>';
-      } else if (unlocked) {
-        meta = '<span class="pnode-score">点击开始挑战</span>';
-      } else {
-        meta = '<span class="pnode-score">未解锁</span>';
-      }
-      return '<button type="button" class="pnode ' + cls + '" data-level="' + lv.id + '"'
-        + (unlocked ? '' : ' disabled') + '>'
-        + '<span class="pnode-dot"><span class="pnode-code">' + TIER[lv.tier].code + '</span></span>'
-        + '<span class="pnode-tier">' + TIER[lv.tier].name + '</span>'
-        + '<span class="pnode-name">' + esc(lv.title) + '</span>'
-        + '<span class="pnode-meta">' + meta + '</span>'
+  /* ============================================================
+   * 选择角色
+   * ============================================================ */
+  function renderSelect() {
+    el('chars').innerHTML = CFG.characters.map(function (c) {
+      var on = ui.pickedChar === c.id;
+      return '<button type="button" class="char-card' + (on ? ' is-picked' : '') + '" data-char="' + c.id + '"'
+        + ' style="--cc:' + c.color + '">'
+        + '<div class="char-art">' + avatarSVG(c.color, c.accent, 'char-svg') + '</div>'
+        + '<div class="char-info">'
+        + '<span class="char-name">' + esc(c.name) + '</span>'
+        + '<span class="char-role">' + esc(c.role) + '</span>'
+        + '<span class="char-passive"><b>' + esc(c.passive.name) + '</b>' + esc(c.passive.desc) + '</span>'
+        + '</div>'
         + '</button>';
     }).join('');
+    el('btn-enter-school').disabled = !ui.pickedChar;
+  }
 
-    /* 连线点亮比例：0 关 0%，1 关 50%，2 关及以上 100% */
-    var railFill = Math.min(clearedCount, 2) / 2 * 100;
+  /* ============================================================
+   * 世界地图
+   * ============================================================ */
+  function statusText(region) {
+    var n = clearedOf(region);
+    if (n === 0) return '未挑战';
+    if (n < regionLine(region).levels.length) return '试炼 ' + n + ' / ' + regionLine(region).levels.length;
+    return '已通关';
+  }
 
-    return '<article class="card track-card" style="--line-color:' + line.color + '">'
-      + '<header class="track-head">'
-      + '<span class="track-index">' + pad(li + 1) + '</span>'
-      + '<div class="track-titles">'
-      + '<h2 class="track-name">' + esc(line.name) + '</h2>'
-      + '<p class="track-tag">' + esc(line.tag) + '</p>'
-      + '</div>'
-      + '<span class="track-stars">★ ' + starsInLine + ' / ' + (line.levels.length * 3) + '</span>'
-      + '<span class="track-count">' + clearedCount + ' / ' + line.levels.length + ' 关</span>'
-      + '</header>'
-      + '<p class="track-desc">' + esc(line.desc) + '</p>'
-      + '<div class="rail">'
-      + '<div class="rail-line"><div class="rail-fill" style="width:' + railFill + '%"></div></div>'
-      + '<div class="rail-nodes">' + nodes + '</div>'
-      + '</div>'
-      + '</article>';
+  function mapSVG() {
+    var W = 1000, H = 700;
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="worldmap" preserveAspectRatio="xMidYMid meet">';
+    svg += '<defs>'
+      + '<radialGradient id="ground" cx="50%" cy="46%" r="68%">'
+      + '<stop offset="0%" stop-color="#16233c"/><stop offset="100%" stop-color="#070d18"/>'
+      + '</radialGradient>'
+      + '<linearGradient id="portalGrad" x1="0" y1="1" x2="0" y2="0">'
+      + '<stop offset="0%" stop-color="#4f8cff"/><stop offset="100%" stop-color="#a06bff"/>'
+      + '</linearGradient>'
+      + '</defs>'
+      + '<rect width="' + W + '" height="' + H + '" fill="url(#ground)"/>';
+
+    /* 网格 */
+    var grid = '<g class="grid" stroke="#1b2740" stroke-width="1" opacity="0.55">';
+    for (var gx = 100; gx < W; gx += 100) grid += '<line x1="' + gx + '" y1="0" x2="' + gx + '" y2="' + H + '"/>';
+    for (var gy = 100; gy < H; gy += 100) grid += '<line x1="0" y1="' + gy + '" x2="' + W + '" y2="' + gy + '"/>';
+    grid += '</g>';
+    svg += grid;
+
+    /* 道路 */
+    CFG.world.regions.forEach(function (r) {
+      var line = regionLine(r);
+      var on = clearedOf(r) > 0;
+      svg += '<line class="road' + (on ? ' is-on' : '') + '" x1="' + CFG.world.start.x + '" y1="' + CFG.world.start.y
+        + '" x2="' + r.x + '" y2="' + r.y + '" stroke="' + (on ? line.color : '#1e2a44') + '"/>';
+    });
+
+    /* 中央毕业之门 */
+    var done = clearedCount();
+    var total = allLevels().length;
+    var portalReady = done >= total;
+    svg += '<g class="portal' + (portalReady ? ' is-ready' : '') + '" transform="translate(' + CFG.world.start.x + ',' + CFG.world.start.y + ')">'
+      + '<circle r="46" fill="url(#portalGrad)" opacity="' + (portalReady ? 0.85 : 0.35) + '"/>'
+      + '<circle r="46" fill="none" stroke="#7fa7ff" stroke-opacity="0.6" stroke-dasharray="6 6"/>'
+      + '<text y="-58" text-anchor="middle" class="portal-name">' + esc(CFG.world.portal.name) + '</text>'
+      + '<text y="6" text-anchor="middle" class="portal-count">' + done + ' / ' + total + '</text>'
+      + '</g>';
+
+    /* 四座学舍 */
+    CFG.world.regions.forEach(function (r) {
+      var line = regionLine(r);
+      var n = clearedOf(r);
+      svg += '<g class="region' + (n > 0 ? ' is-lit' : '') + '" data-region="' + r.id + '" transform="translate(' + r.x + ',' + r.y + ')">'
+        + '<rect class="region-hit" x="-78" y="-150" width="156" height="212" fill="transparent"/>'
+        + buildingSVG(r.building, line.color)
+        + '<text class="region-name" y="24" text-anchor="middle">' + esc(r.name) + '</text>'
+        + '<text class="region-status" y="44" text-anchor="middle">' + esc(statusText(r)) + '</text>'
+        + '</g>';
+    });
+
+    /* 玩家角色 */
+    var ch = character();
+    var color = ch ? ch.color : '#4f8cff';
+    var accent = ch ? ch.accent : '#9dc0ff';
+    svg += '<g id="player-token" class="token" style="transform: translate(' + state.pos.x + 'px,' + state.pos.y + 'px)">'
+      + '<ellipse cx="0" cy="6" rx="17" ry="5.5" fill="rgba(0,0,0,0.5)"/>'
+      + '<path d="M-13,-26 L0,-15 L13,-26 L11,-2 Q0,4 -11,-2 Z" fill="' + color + '"/>'
+      + '<circle cx="0" cy="-35" r="10" fill="' + accent + '"/>'
+      + '<circle cx="-3.6" cy="-36" r="1.6" fill="#0b1220"/>'
+      + '<circle cx="3.6" cy="-36" r="1.6" fill="#0b1220"/>'
+      + '<circle cx="0" cy="-46" r="2.2" fill="#fff" opacity="0.5"/>'
+      + '</g>';
+
+    svg += '</svg>';
+    return svg;
   }
 
   function renderMap() {
+    var ch = character();
     var xp = totalXp();
-    var lvl = playerLevel(xp);
+    var lv = playerLevel(xp);
     var into = xp % CFG.leveling.xpPerLevel;
 
-    el('app-subtitle').textContent = CFG.meta.subtitle;
-    el('content-notice').textContent = CFG.meta.contentNotice;
-    el('player-title').textContent = titleOf(lvl);
-    el('avatar-lv').textContent = lvl;
-    el('xp-level').textContent = lvl;
+    el('hud-avatar').innerHTML = ch ? avatarSVG(ch.color, ch.accent, 'hud-svg') : '';
+    el('hud-name').textContent = ch ? ch.name : '见习生';
+    el('hud-lv').textContent = 'Lv.' + lv;
+    el('hud-title').textContent = titleOf(lv);
+    el('hud-passive').textContent = ch ? ch.passive.name + ' · ' + ch.passive.desc : '';
+    el('stat-score').textContent = totalScore();
+    el('stat-score-max').textContent = '/ ' + maxTotal();
+    el('stat-cleared').textContent = clearedCount();
+    el('stat-cleared-max').textContent = '/ ' + allLevels().length;
+    el('stat-stars').textContent = totalStars();
+    el('stat-stars-max').textContent = '/ ' + (allLevels().length * 3);
+    el('stat-breadth').textContent = breadthCount();
+    el('stat-breadth-max').textContent = '/ ' + CFG.lines.length;
+    el('xp-level').textContent = 'Lv.' + lv;
     el('xp-fill').style.width = (into / CFG.leveling.xpPerLevel * 100) + '%';
     el('xp-text').textContent = into + ' / ' + CFG.leveling.xpPerLevel + ' XP';
     el('btn-sound').textContent = state.muted ? '音效：关' : '音效：开';
 
-    animateNumber(el('stat-score'), totalScore());
-    el('stat-score-max').textContent = '/ ' + maxTotal();
-    el('stat-breadth').textContent = breadthCount();
-    el('stat-breadth-max').textContent = '/ ' + CFG.lines.length;
-    el('stat-depth').textContent = depthAvg().toFixed(1);
-    el('stat-stars').textContent = totalStars();
-    el('stat-stars-max').textContent = '/ ' + (3 * allLevels().length);
+    el('map-title').textContent = CFG.world.name;
+    el('map-tagline').textContent = CFG.world.tagline + '（示例内容 · 待替换为真实 Workbuddy 课程）';
+    el('map-canvas').innerHTML = mapSVG();
+  }
 
-    el('tracks').innerHTML = CFG.lines.map(trackHTML).join('');
-    el('foot').innerHTML = '<span>' + esc(CFG.meta.footNote) + '</span>'
-      + '<span>进度自动保存在本机浏览器；点击正在脉冲的节点开始挑战。</span>';
+  function moveTokenTo(x, y) {
+    state.pos = { x: x, y: y };
+    var token = el('player-token');
+    if (token) token.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    saveProgress();
   }
 
   /* ============================================================
-   * 挑战流程
+   * 场景（进入学舍）
    * ============================================================ */
-  var timer = { id: null, left: 0, total: 0 };
-
-  function stopTimer() {
-    if (timer.id) { clearInterval(timer.id); timer.id = null; }
-  }
-
-  function paintTimer() {
-    var fill = qs('#timer-fill');
-    var num = qs('#timer-left');
-    if (!fill) return;
-    var ratio = timer.total ? Math.max(0, timer.left) / timer.total : 0;
-    fill.style.width = (ratio * 100) + '%';
-    fill.classList.toggle('is-low', ratio <= 0.3);
-    if (num) num.textContent = Math.ceil(Math.max(0, timer.left)) + 's';
-  }
-
-  function startTimer(seconds) {
-    stopTimer();
-    timer.total = seconds;
-    timer.left = seconds;
-    paintTimer();
-    timer.id = setInterval(function () {
-      timer.left = Math.max(0, timer.left - 0.1);
-      paintTimer();
-      if (timer.left <= 0) {
-        stopTimer();
-        timeUp();
-      }
-    }, 100);
-  }
-
-  function openChallenge(levelId) {
-    var f = findLevel(levelId);
-    if (!f || !isUnlocked(f.line, f.index)) return;
-    stopTimer();
-    session = {
-      levelId: levelId,
-      stage: 'choice',
-      qIndex: 0,
-      combo: 0,
-      maxCombo: 0,
-      correct: 0,
-      wrong: 0,
-      picked: null,
-      locked: false,
-      timedOut: false,
-      usedTime: 0,
-      timeLeft: CFG.scoring.secondsPerChoice,
-      checked: {},
-      note: '',
-      result: null
-    };
-    el('overlay').hidden = false;
-    document.body.classList.add('playing');
+  function openRegion(regionId) {
+    var r = regionById(regionId);
+    if (!r) return;
     Audio.unlock();
-    Audio.swoosh();
-    renderStage();
+    Audio.step();
+    moveTokenTo(r.x, r.y + 92); // 站在学舍门口，而不是叠在建筑里
+    ui.region = regionId;
+    ui.stage = 'scene';
+    var seen = !!state.seen[regionId];
+    ui.dialog = { lines: seen ? [r.clearLine || '再来一次也没关系，流程走顺就会了。'] : r.intro.slice(), i: 0 };
+    if (!seen) {
+      state.seen[regionId] = true;
+      saveProgress();
+    }
+    setTimeout(function () {
+      el('overlay').hidden = false;
+      document.body.classList.add('playing');
+      Audio.enter();
+      renderPanel();
+    }, 620);
   }
 
-  function closeChallenge() {
-    stopTimer();
-    session = null;
-    el('overlay').hidden = true;
-    document.body.classList.remove('playing');
-    el('stage').innerHTML = '';
-    renderMap();
-  }
+  function sceneHTML(r) {
+    var line = regionLine(r);
+    var n = clearedOf(r);
+    var dlg = ui.dialog || { lines: [], i: 0 };
+    var text = dlg.lines[dlg.i] || '';
+    var isLast = dlg.i >= dlg.lines.length - 1;
 
-  function stageHead(f, stepText) {
-    var lv = f.level;
-    return '<div class="stage-head">'
-      + '<button type="button" class="chip-btn" data-action="exit">退出</button>'
-      + '<div class="stage-title">'
-      + '<span class="stage-line" style="--line-color:' + f.line.color + '">' + esc(f.line.name) + '</span>'
-      + '<span class="stage-sep">/</span>'
-      + '<span class="stage-tier">' + TIER[lv.tier].name + ' · ' + TIER[lv.tier].code + '</span>'
-      + '<span class="stage-sep">/</span>'
-      + '<span class="stage-level">' + esc(lv.title) + '</span>'
+    var floors = line.levels.map(function (lv, i) {
+      var cleared = isCleared(lv.id);
+      var open = isUnlocked(line, i);
+      var cls = cleared ? 'is-cleared' : (open ? 'is-open' : 'is-locked');
+      var stateText = cleared
+        ? starStr(state.stars[lv.id]) + ' · ' + state.scores[lv.id] + ' 分'
+        : (open ? '可挑战' : '未解锁');
+      return '<button type="button" class="floor ' + cls + '" data-level="' + lv.id + '"' + (open ? '' : ' disabled') + '>'
+        + '<span class="floor-no">第 ' + (i + 1) + ' 层</span>'
+        + '<span class="floor-tier">' + TIER[lv.tier].name + ' · ' + TIER[lv.tier].code + '</span>'
+        + '<span class="floor-name">' + esc(lv.title) + '</span>'
+        + '<span class="floor-state">' + esc(stateText) + '</span>'
+        + '</button>';
+    }).join('');
+
+    return '<div class="scene" style="--rc:' + line.color + '">'
+      + '<header class="panel-head">'
+      + '<button type="button" class="chip-btn" data-action="close">返回地图</button>'
+      + '<div class="panel-title">'
+      + '<span class="pt-name">' + esc(r.name) + '</span>'
+      + '<span class="pt-sep">/</span>'
+      + '<span class="pt-sub">' + esc(line.name) + ' · 试炼 ' + n + ' / ' + line.levels.length + '</span>'
       + '</div>'
-      + '<div class="stage-hud">'
-      + '<span class="combo' + (session.combo >= 2 ? ' is-hot' : '') + '">连击 x' + session.combo + '</span>'
-      + '<span class="stage-step">' + stepText + '</span>'
+      + '<span class="chip-btn is-static">守卫：' + esc(r.guardian.name) + '</span>'
+      + '</header>'
+      + '<div class="scene-art">'
+      + '<div class="art-layer art-' + r.decor + '"></div>'
+      + '<div class="npc">'
+      + '<div class="npc-art">' + avatarSVG(line.color, '#dfe9ff', 'npc-svg') + '</div>'
+      + '<span class="npc-name">' + esc(r.npc.name) + '</span>'
       + '</div>'
+      + '<div class="bubble">'
+      + '<p class="bubble-text">' + esc(text) + '</p>'
+      + '<div class="bubble-foot">'
+      + '<span class="bubble-step">' + (dlg.i + 1) + ' / ' + dlg.lines.length + '</span>'
+      + '<button type="button" class="chip-btn" data-action="dialog">' + (isLast ? '好的' : '继续') + '</button>'
+      + '</div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="floors">' + floors + '</div>'
       + '</div>';
   }
 
-  function renderStage() {
-    var f = findLevel(session.levelId);
+  /* ============================================================
+   * 战斗
+   * ============================================================ */
+  function startBattle(levelId) {
+    var f = findLevel(levelId);
     if (!f) return;
-    if (session.stage === 'choice') renderChoiceStage(f);
-    else if (session.stage === 'self') renderSelfStage(f);
-    else renderResultStage(f);
+    var line = f.line;
+    var r = regionById((function () {
+      for (var i = 0; i < CFG.world.regions.length; i++) if (CFG.world.regions[i].lineId === line.id) return CFG.world.regions[i].id;
+      return null;
+    })());
+    var ch = character();
+    var bonus = (ch && ch.bonus) ? ch.bonus : {};
+    var maxHearts = CFG.battle.baseHearts + (bonus.hearts || 0);
+
+    ui.battle = {
+      levelId: levelId,
+      regionId: r ? r.id : null,
+      lineColor: line.color,
+      enemyName: r ? r.guardian.name : '守卫',
+      enemyMax: f.level.choices.length * CFG.battle.enemyHpPerQuestion,
+      enemyHp: f.level.choices.length * CFG.battle.enemyHpPerQuestion,
+      hearts: maxHearts,
+      maxHearts: maxHearts,
+      shield: bonus.shield || 0,
+      qIndex: 0,
+      correct: 0,
+      picked: null,
+      locked: false,
+      blocked: false,
+      runes: {},
+      result: null
+    };
+    ui.stage = 'battle';
+    Audio.unlock();
+    Audio.enter();
+    renderPanel();
   }
 
-  /* ---------- 阶段一：一题一屏的选择题 ---------- */
-  function renderChoiceStage(f) {
+  function renderBattle() {
+    var b = ui.battle;
+    var f = findLevel(b.levelId);
     var lv = f.level;
-    var q = lv.choices[session.qIndex];
-    var locked = session.locked;
-    var picked = session.picked;
-    var ok = locked && picked === q.answer;
-    var stepText = (session.qIndex + 1) + ' / ' + (lv.choices.length + 1);
-    var pct = locked ? Math.max(0, session.timeLeft) / CFG.scoring.secondsPerChoice * 100 : 100;
+    var q = lv.choices[b.qIndex];
+    var ch = character();
+    var locked = b.locked;
+    var ok = locked && b.picked === q.answer;
+
+    var hearts = '';
+    for (var i = 0; i < b.maxHearts; i++) {
+      hearts += '<span class="heart' + (i < b.hearts ? '' : ' is-empty') + '">♥</span>';
+    }
 
     var options = q.options.map(function (text, oi) {
-      var cls = 'opt-card';
+      var cls = 'opt';
       if (locked) {
         if (oi === q.answer) cls += ' is-right';
-        else if (oi === picked) cls += ' is-wrong';
+        else if (oi === b.picked) cls += ' is-wrong';
         else cls += ' is-dim';
       }
       return '<button type="button" class="' + cls + '" data-opt="' + oi + '"' + (locked ? ' disabled' : '') + '>'
@@ -384,286 +533,351 @@
 
     var feedback = '';
     if (locked) {
+      var tag = ok ? '命中' : (b.blocked ? '护甲抵消' : '被反击');
       feedback = '<div class="explain ' + (ok ? 'is-ok' : 'is-bad') + '">'
-        + '<span class="explain-tag">' + (ok ? '正确' : (session.timedOut ? '超时' : '错误')) + '</span>'
+        + '<span class="explain-tag">' + tag + '</span>'
         + '<span class="explain-text"><b>正确答案：' + (q.answer + 1) + '. ' + esc(q.options[q.answer]) + '</b><br>'
         + esc(q.explain) + '</span>'
         + '</div>';
     }
 
-    el('stage').innerHTML = stageHead(f, stepText)
-      + '<div class="timer-row">'
-      + '<div class="timer"><div class="timer-fill' + (locked && pct <= 30 ? ' is-low' : '') + '" id="timer-fill" style="width:' + pct + '%"></div></div>'
-      + '<span class="timer-num" id="timer-left">' + (locked ? '' : CFG.scoring.secondsPerChoice + 's') + '</span>'
+    var enemyDead = b.enemyHp <= 0;
+    var nextLabel = enemyDead ? '领取技能铭文' : (b.qIndex + 1 < lv.choices.length ? '下一招' : '收招');
+
+    el('panel').innerHTML = '<div class="battle" style="--rc:' + b.lineColor + '">'
+      + '<header class="panel-head">'
+      + '<button type="button" class="chip-btn" data-action="close">撤退</button>'
+      + '<div class="panel-title">'
+      + '<span class="pt-name">' + esc(lv.title) + '</span>'
+      + '<span class="pt-sep">/</span>'
+      + '<span class="pt-sub">' + TIER[lv.tier].name + ' · 第 ' + (b.qIndex + 1) + ' / ' + lv.choices.length + ' 招</span>'
       + '</div>'
-      + '<div class="prompt-card">'
-      + '<span class="prompt-tag">第 ' + (session.qIndex + 1) + ' 题 · 选择题</span>'
-      + '<p class="prompt-text">' + esc(q.q) + '</p>'
+      + '<span class="chip-btn is-static">' + (b.shield > 0 ? '护甲 ' + b.shield : '无护甲') + '</span>'
+      + '</header>'
+      + '<div class="arena">'
+      + '<div class="fighter enemy' + (enemyDead ? ' is-down' : '') + '">'
+      + '<div class="fighter-art">' + guardianSVG(b.lineColor) + '</div>'
+      + '<div class="fighter-meta">'
+      + '<span class="fighter-name">' + esc(b.enemyName) + '</span>'
+      + '<div class="hpbar"><i style="width:' + Math.max(0, b.enemyHp / b.enemyMax * 100) + '%"></i></div>'
+      + '<span class="hp-text">' + b.enemyHp + ' / ' + b.enemyMax + '</span>'
       + '</div>'
+      + '</div>'
+      + '<span class="vs">VS</span>'
+      + '<div class="fighter me">'
+      + '<div class="fighter-meta is-end">'
+      + '<span class="fighter-name">' + esc(ch ? ch.name : '见习生') + '</span>'
+      + '<div class="hearts">' + hearts + '</div>'
+      + '<span class="hp-text">' + (b.shield > 0 ? '护甲可抵消 1 次反击' : '无护甲保护') + '</span>'
+      + '</div>'
+      + '<div class="fighter-art">' + avatarSVG(ch ? ch.color : '#4f8cff', ch ? ch.accent : '#9dc0ff', 'me-svg') + '</div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="battle-body">'
+      + '<span class="q-tag">出招 · 选择题</span>'
+      + '<p class="q-text">' + esc(q.q) + '</p>'
       + '<div class="options">' + options + '</div>'
       + feedback
-      + '<div class="stage-foot">'
-      + '<span class="stage-tip">' + (locked
-        ? (ok ? '连击 +1，保持手感' : '连击中断，看完解析继续')
-        : '点击选项立即判定 · 也可按键盘 1-4') + '</span>'
-      + '<button type="button" class="btn-primary"' + (locked ? '' : ' hidden') + ' data-action="next">'
-      + (session.qIndex + 1 < lv.choices.length ? '下一题' : '进入实操环节')
-      + '</button>'
+      + '</div>'
+      + '<footer class="battle-foot">'
+      + '<span class="tip">' + (locked
+        ? (ok ? '命中！守卫掉 1 血' : (b.blocked ? '护甲替你挡下这一击' : '被反击，损失 1 颗心'))
+        : '点击选项出招 · 也可按键盘 1-4') + '</span>'
+      + '<button type="button" class="btn-primary"' + (locked ? '' : ' hidden') + ' data-action="next">' + nextLabel + '</button>'
+      + '</footer>'
       + '</div>';
-
-    if (locked) {
-      stopTimer();
-    } else {
-      startTimer(CFG.scoring.secondsPerChoice);
-    }
   }
 
-  function floatBadge(text, tone) {
-    var stage = el('stage');
-    var node = document.createElement('div');
-    node.className = 'float-badge' + (tone ? ' ' + tone : '');
-    node.textContent = text;
-    stage.appendChild(node);
-    setTimeout(function () {
-      if (node.parentNode) node.parentNode.removeChild(node);
-    }, 950);
-  }
-
-  function pickOption(oi) {
-    if (!session || session.stage !== 'choice' || session.locked) return;
-    var f = findLevel(session.levelId);
-    var lv = f.level;
-    var q = lv.choices[session.qIndex];
-    stopTimer();
-    session.timeLeft = timer.left;
-    session.usedTime += Math.max(0, CFG.scoring.secondsPerChoice - timer.left);
-    session.picked = oi;
-    session.locked = true;
-    session.timedOut = false;
+  function answer(oi) {
+    var b = ui.battle;
+    if (!b || ui.stage !== 'battle' || b.locked) return;
+    var lv = findLevel(b.levelId).level;
+    var q = lv.choices[b.qIndex];
+    b.picked = oi;
+    b.locked = true;
+    b.blocked = false;
 
     if (oi === q.answer) {
-      session.correct += 1;
-      session.combo += 1;
-      session.maxCombo = Math.max(session.maxCombo, session.combo);
-      Audio.correct(session.combo);
-      renderStage();
-      floatBadge(session.combo >= 2 ? '连击 x' + session.combo : '正确 +1', 'is-ok');
+      b.correct += 1;
+      b.enemyHp = Math.max(0, b.enemyHp - CFG.battle.enemyHpPerQuestion);
+      Audio.hit();
+    } else if (b.shield > 0) {
+      b.shield -= 1;
+      b.blocked = true;
+      Audio.block();
     } else {
-      session.wrong += 1;
-      session.combo = 0;
-      Audio.wrong();
-      renderStage();
-      floatBadge('连击中断', 'is-bad');
+      b.hearts = Math.max(0, b.hearts - 1);
+      Audio.hurt();
+    }
+    renderBattle();
+    if (b.hearts <= 0) {
+      Audio.lose();
+      setTimeout(function () {
+        ui.stage = 'defeat';
+        renderPanel();
+      }, 900);
     }
   }
 
-  function timeUp() {
-    if (!session || session.stage !== 'choice' || session.locked) return;
-    session.timeLeft = 0;
-    session.usedTime += CFG.scoring.secondsPerChoice;
-    session.picked = null;
-    session.locked = true;
-    session.timedOut = true;
-    session.combo = 0;
-    Audio.timeout();
-    renderStage();
-    floatBadge('超时', 'is-bad');
-  }
-
-  function goNext() {
-    if (!session) return;
-    var f = findLevel(session.levelId);
-    var lv = f.level;
-    if (session.qIndex + 1 < lv.choices.length) {
-      session.qIndex += 1;
-      session.picked = null;
-      session.locked = false;
-      session.timedOut = false;
-      Audio.click();
-      renderStage();
-    } else {
-      session.stage = 'self';
-      Audio.click();
-      renderStage();
+  function battleNext() {
+    var b = ui.battle;
+    if (!b) return;
+    var lv = findLevel(b.levelId).level;
+    if (b.enemyHp <= 0) {
+      Audio.win();
+      ui.stage = 'runes';
+      renderPanel();
+      return;
     }
+    if (b.qIndex + 1 < lv.choices.length) {
+      b.qIndex += 1;
+      b.picked = null;
+      b.locked = false;
+      b.blocked = false;
+      Audio.click();
+      renderPanel();
+      return;
+    }
+    Audio.lose();
+    ui.stage = 'defeat';
+    renderPanel();
   }
 
-  /* ---------- 阶段二：点亮式实操确认 ---------- */
-  function renderSelfStage(f) {
-    stopTimer();
-    var lv = f.level;
+  /* ---------- 技能铭文（自评） ---------- */
+  function renderRunes() {
+    var b = ui.battle;
+    var lv = findLevel(b.levelId).level;
     var items = lv.selfCheck.items;
-    var checkedCount = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
+    var lit = Object.keys(b.runes).filter(function (k) { return b.runes[k]; }).length;
     var need = Math.ceil(CFG.scoring.passRule.selfCheckRate * items.length - 1e-9);
 
     var tiles = items.map(function (text, i) {
-      var on = !!session.checked[i];
-      return '<button type="button" class="tile' + (on ? ' is-on' : '') + '" data-tile="' + i + '">'
-        + '<span class="tile-mark">' + (on ? '✓' : (i + 1)) + '</span>'
-        + '<span class="tile-text">' + esc(text) + '</span>'
+      var on = !!b.runes[i];
+      return '<button type="button" class="rune' + (on ? ' is-on' : '') + '" data-rune="' + i + '">'
+        + '<span class="rune-mark">' + (on ? '✓' : (i + 1)) + '</span>'
+        + '<span class="rune-text">' + esc(text) + '</span>'
         + '</button>';
     }).join('');
 
-    el('stage').innerHTML = stageHead(f, (lv.choices.length + 1) + ' / ' + (lv.choices.length + 1))
-      + '<div class="prompt-card is-self">'
-      + '<span class="prompt-tag">实操确认 · 点亮你真的做到的</span>'
-      + '<p class="prompt-text">' + esc(lv.selfCheck.q) + '</p>'
-      + '</div>'
-      + '<div class="tiles">' + tiles + '</div>'
-      + '<div class="self-bar">'
-      + '<span class="self-count">已点亮 <b>' + checkedCount + '</b> / ' + items.length + ' · 通关需 ≥ ' + need + '</span>'
-      + '<input type="text" class="note-input" id="self-note" placeholder="记一句你的做法（可选，不评分）" value="' + esc(session.note) + '">'
-      + '</div>'
-      + '<div class="stage-foot">'
-      + '<span class="stage-tip">选择题已答对 ' + session.correct + ' / ' + lv.choices.length
-      + ' · 最高连击 x' + session.maxCombo + '</span>'
-      + '<button type="button" class="btn-primary" data-action="finish">结算</button>'
+    el('panel').innerHTML = '<div class="runes" style="--rc:' + b.lineColor + '">'
+      + '<header class="panel-head">'
+      + '<span class="chip-btn is-static">守卫已倒下</span>'
+      + '<div class="panel-title"><span class="pt-name">技能铭文</span>'
+      + '<span class="pt-sep">/</span><span class="pt-sub">点亮你真正做到的</span></div>'
+      + '<span class="chip-btn is-static">' + lit + ' / ' + items.length + '</span>'
+      + '</header>'
+      + '<p class="runes-q">' + esc(lv.selfCheck.q) + '</p>'
+      + '<div class="rune-grid">' + tiles + '</div>'
+      + '<footer class="battle-foot">'
+      + '<span class="tip">至少点亮 ' + need + ' 项才能带走这一层的战利品</span>'
+      + '<button type="button" class="btn-primary" data-action="settle">结算战利品</button>'
+      + '</footer>'
       + '</div>';
   }
 
-  function toggleTile(i) {
-    if (!session || session.stage !== 'self') return;
-    var f = findLevel(session.levelId);
-    var items = f.level.selfCheck.items;
-    session.checked[i] = !session.checked[i];
-    var on = !!session.checked[i];
-    var tile = qs('.tile[data-tile="' + i + '"]');
-    if (tile) {
-      tile.classList.toggle('is-on', on);
-      var mark = qs('.tile-mark', tile);
-      if (mark) mark.textContent = on ? '✓' : String(Number(i) + 1);
-    }
-    var count = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
-    var countNode = qs('.self-count');
-    if (countNode) {
-      countNode.innerHTML = '已点亮 <b>' + count + '</b> / ' + items.length
-        + ' · 通关需 ≥ ' + Math.ceil(CFG.scoring.passRule.selfCheckRate * items.length - 1e-9);
-    }
-    Audio.tile(on);
+  function toggleRune(i) {
+    var b = ui.battle;
+    if (!b || ui.stage !== 'runes') return;
+    b.runes[i] = !b.runes[i];
+    Audio.rune(!!b.runes[i]);
+    renderRunes();
   }
 
-  /* ---------- 阶段三：星级结算 ---------- */
-  function finishLevel() {
-    if (!session || session.stage !== 'self') return;
-    stopTimer();
-    var f = findLevel(session.levelId);
+  /* ---------- 结算 ---------- */
+  function settle() {
+    var b = ui.battle;
+    var f = findLevel(b.levelId);
     var lv = f.level;
     var max = maxScoreOf(lv.tier);
     var itemCount = lv.selfCheck.items.length;
-    var checkedCount = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
-    var choiceRate = session.correct / lv.choices.length;
-    var selfRate = checkedCount / itemCount;
-    var score = Math.round(max * (CFG.scoring.weights.choice * choiceRate
-      + CFG.scoring.weights.selfCheck * selfRate));
-    var pass = choiceRate >= CFG.scoring.passRule.choiceRate - 1e-9
-      && selfRate >= CFG.scoring.passRule.selfCheckRate - 1e-9;
-    var starCount = pass ? starFor(score / max) : 0;
-    var speed = pass && session.usedTime <= CFG.scoring.secondsPerChoice * lv.choices.length * CFG.scoring.speedRatio;
-    var nextLv = f.line.levels[f.index + 1] || null;
+    var lit = Object.keys(b.runes).filter(function (k) { return b.runes[k]; }).length;
+    var selfRate = lit / itemCount;
+    var need = Math.ceil(CFG.scoring.passRule.selfCheckRate * itemCount - 1e-9);
+    var pass = lit >= need;
+    var starCount = pass ? (CFG.battle.runeStars[lit] || 0) : 0;
+    var score = Math.round(max * (CFG.scoring.weights.choice * 1 + CFG.scoring.weights.selfCheck * selfRate));
 
-    var xpBefore = xpOf(lv.id);
+    var ch = character();
+    var xpRate = (ch && ch.bonus && ch.bonus.xpRate) ? ch.bonus.xpRate : 1;
+    var xpBeforeAll = totalXp();
+    var lvBefore = playerLevel(xpBeforeAll);
+
+    var gained = 0;
     if (pass) {
       var prevScore = state.scores[lv.id];
       var prevStars = state.stars[lv.id] || 0;
       state.scores[lv.id] = prevScore === undefined ? score : Math.max(prevScore, score);
       state.stars[lv.id] = Math.max(prevStars, starCount);
+      var xpAfterLevel = Math.round(state.scores[lv.id] / 10) + state.stars[lv.id] * 10;
+      gained = Math.round(xpAfterLevel * xpRate) - (prevScore === undefined ? 0 : Math.round(prevScore / 10) + prevStars * 10);
       saveProgress();
     }
-    var gainedXp = xpOf(lv.id) - xpBefore;
+    var lvAfter = playerLevel(totalXp() + Math.max(0, gained));
 
-    session.result = {
+    b.result = {
       pass: pass,
       score: score,
       max: max,
-      starCount: starCount,
-      best: isCleared(lv.id) ? state.scores[lv.id] : score,
-      bestStars: state.stars[lv.id] || 0,
-      correct: session.correct,
-      questionCount: lv.choices.length,
-      checked: checkedCount,
+      stars: starCount,
+      lit: lit,
       itemCount: itemCount,
-      speed: speed,
-      gainedXp: gainedXp,
-      nextLevelId: nextLv ? nextLv.id : null,
-      nextLevelTitle: nextLv ? nextLv.title : ''
+      best: isCleared(lv.id) ? state.scores[lv.id] : score,
+      gained: Math.max(0, gained),
+      lvBefore: lvBefore,
+      lvAfter: lvAfter,
+      nextLevelId: f.line.levels[f.index + 1] ? f.line.levels[f.index + 1].id : null,
+      nextLevelTitle: f.line.levels[f.index + 1] ? f.line.levels[f.index + 1].title : '',
+      regionClearLine: (regionById(b.regionId) || {}).clearLine || '',
+      final: pass && allCleared()
     };
-    session.stage = 'result';
-    renderStage();
+    ui.stage = 'result';
+    renderPanel();
   }
 
-  function renderResultStage(f) {
-    var r = session.result;
-    var lv = f.level;
+  function renderResult() {
+    var b = ui.battle;
+    var r = b.result;
     var stars = '';
     for (var i = 0; i < 3; i++) {
-      stars += '<span class="star' + (i < r.starCount ? ' is-on' : '')
-        + '" style="animation-delay:' + (0.12 + i * 0.14) + 's">★</span>';
+      stars += '<span class="bstar' + (i < r.stars ? ' is-on' : '') + '" style="animation-delay:' + (0.1 + i * 0.14) + 's">★</span>';
     }
 
-    var primary;
-    if (r.pass && r.nextLevelId) {
-      primary = '<button type="button" class="btn-primary" data-action="next" data-next="'
-        + r.nextLevelId + '">下一关 · ' + esc(r.nextLevelTitle) + '</button>';
-    } else if (r.pass) {
-      primary = '<button type="button" class="btn-primary" data-action="exit">返回星图</button>';
-    } else {
-      primary = '<button type="button" class="btn-primary" data-action="retry">重来一次</button>';
-    }
+    var primary = r.pass && r.nextLevelId
+      ? '<button type="button" class="btn-primary" data-action="next-level" data-next="' + r.nextLevelId + '">下一层 · ' + esc(r.nextLevelTitle) + '</button>'
+      : '<button type="button" class="btn-primary" data-action="close">返回地图</button>';
+    var secondary = r.pass && r.nextLevelId
+      ? '<button type="button" class="chip-btn" data-action="close">返回场景</button>'
+      : '<button type="button" class="chip-btn" data-action="retry">再打一次</button>';
 
-    var message = r.pass
-      ? (r.nextLevelId ? '已解锁下一级：' + r.nextLevelTitle : '这条能力线已完全掌握。')
-      : '选择题需全部答对，且实操点亮 ≥ ' + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '%。';
-
-    el('stage').innerHTML = '<div class="result-stage ' + (r.pass ? 'is-pass' : 'is-fail') + '">'
+    el('panel').innerHTML = '<div class="result ' + (r.pass ? 'is-pass' : 'is-fail') + '" style="--rc:' + b.lineColor + '">'
       + '<div class="result-head">'
-      + '<span class="result-badge">' + (r.pass ? '通关' : '未达标') + '</span>'
-      + '<h2 class="result-title">' + esc(lv.title) + '</h2>'
-      + (r.speed ? '<span class="speed-badge">极速通关</span>' : '')
+      + '<span class="result-badge">' + (r.pass ? '胜利' : '未通过') + '</span>'
+      + '<h2 class="result-title">' + (r.pass ? '击败了 ' + esc(b.enemyName) : '被' + esc(b.enemyName) + '挡了回来') + '</h2>'
       + '</div>'
-      + '<div class="stars">' + stars + '</div>'
+      + '<div class="bstars">' + stars + '</div>'
       + '<div class="result-grid">'
-      + '<div class="result-cell"><span class="cell-label">本次得分</span><span class="cell-value">'
-      + r.score + '<i> / ' + r.max + '</i></span></div>'
-      + '<div class="result-cell"><span class="cell-label">选择题</span><span class="cell-value">'
-      + r.correct + '<i> / ' + r.questionCount + '</i></span></div>'
-      + '<div class="result-cell"><span class="cell-label">实操点亮</span><span class="cell-value">'
-      + r.checked + '<i> / ' + r.itemCount + '</i></span></div>'
-      + '<div class="result-cell"><span class="cell-label">历史最高</span><span class="cell-value">'
-      + r.best + '<i> 分 · ' + r.bestStars + ' 星</i></span></div>'
+      + '<div class="cell"><span class="cell-label">本层得分</span><span class="cell-value">' + r.score + '<i> / ' + r.max + '</i></span></div>'
+      + '<div class="cell"><span class="cell-label">铭文点亮</span><span class="cell-value">' + r.lit + '<i> / ' + r.itemCount + '</i></span></div>'
+      + '<div class="cell"><span class="cell-label">历史最高</span><span class="cell-value">' + r.best + '<i> 分</i></span></div>'
+      + '<div class="cell"><span class="cell-label">经验</span><span class="cell-value">+' + r.gained + '<i> XP</i></span></div>'
       + '</div>'
-      + '<div class="result-xp">' + (r.gainedXp > 0 ? '+' + r.gainedXp + ' XP' : '本次未获得 XP') + '</div>'
-      + '<p class="result-text">' + esc(message) + '</p>'
-      + '<div class="result-actions">'
-      + primary
-      + (r.pass ? '<button type="button" class="chip-btn" data-action="retry">再挑战一次</button>' : '')
-      + (r.pass ? '<button type="button" class="chip-btn" data-action="exit">返回星图</button>' : '')
-      + '</div>'
+      + (r.lvAfter > r.lvBefore
+        ? '<p class="levelup">角色升级：Lv.' + r.lvBefore + ' → <b>Lv.' + r.lvAfter + '</b>（' + titleOf(r.lvAfter) + '）</p>'
+        : '')
+      + '<p class="result-text">' + (r.pass
+        ? (r.regionClearLine ? esc(r.regionClearLine) : '这一层通过了。')
+        : '至少要点亮 ' + Math.ceil(CFG.scoring.passRule.selfCheckRate * r.itemCount) + ' 项铭文，且守卫必须倒下。') + '</p>'
+      + (r.final ? '<div class="ending"><p class="ending-title">毕业之门开启</p>'
+        + CFG.world.ending.map(function (line) { return '<p class="ending-line">' + esc(line) + '</p>'; }).join('')
+        + '</div>' : '')
+      + '<div class="result-actions">' + primary + secondary + '</div>'
       + '</div>';
 
     if (r.pass) {
-      Audio.pass();
-      for (var k = 0; k < r.starCount; k++) {
-        (function (idx) {
-          setTimeout(function () { Audio.star(idx); }, 240 + idx * 140);
-        })(k);
+      for (var k = 0; k < r.stars; k++) {
+        (function (idx) { setTimeout(function () { Audio.star(idx); }, 220 + idx * 130); })(k);
       }
-    } else {
-      Audio.fail();
     }
   }
 
+  function renderDefeat() {
+    var b = ui.battle;
+    el('panel').innerHTML = '<div class="result is-fail" style="--rc:' + b.lineColor + '">'
+      + '<div class="result-head">'
+      + '<span class="result-badge">撤退</span>'
+      + '<h2 class="result-title">心已经用完了</h2>'
+      + '</div>'
+      + '<p class="result-text">先把这一层的知识点看一遍，回来再打一次。失败不会扣掉已有进度。</p>'
+      + '<div class="result-actions">'
+      + '<button type="button" class="btn-primary" data-action="retry">再打一次</button>'
+      + '<button type="button" class="chip-btn" data-action="close">返回场景</button>'
+      + '</div>'
+      + '</div>';
+  }
+
+  /* ---------------- 弹层调度 ---------------- */
+  function renderPanel() {
+    if (ui.stage === 'scene') {
+      el('panel').innerHTML = sceneHTML(regionById(ui.region));
+    } else if (ui.stage === 'battle') {
+      renderBattle();
+    } else if (ui.stage === 'runes') {
+      renderRunes();
+    } else if (ui.stage === 'result') {
+      renderResult();
+    } else if (ui.stage === 'defeat') {
+      renderDefeat();
+    }
+  }
+
+  function closeOverlay() {
+    el('overlay').hidden = true;
+    document.body.classList.remove('playing');
+    el('panel').innerHTML = '';
+    ui.battle = null;
+    ui.stage = 'scene';
+    renderMap();
+  }
+
   /* ============================================================
-   * 事件绑定
+   * 事件
    * ============================================================ */
   function bindEvents() {
-    el('tracks').addEventListener('click', function (e) {
-      var node = e.target.closest('.pnode');
-      if (!node || node.disabled) return;
+    /* 标题屏 */
+    el('btn-start').addEventListener('click', function () {
       Audio.unlock();
       Audio.click();
-      openChallenge(node.getAttribute('data-level'));
+      state.characterId = null;
+      state.scores = {};
+      state.stars = {};
+      state.seen = {};
+      state.pos = { x: CFG.world.start.x, y: CFG.world.start.y };
+      saveProgress();
+      ui.pickedChar = null;
+      renderSelect();
+      showScreen('select');
     });
 
+    el('btn-continue').addEventListener('click', function () {
+      Audio.unlock();
+      Audio.click();
+      showScreen('map');
+      renderMap();
+    });
+
+    /* 选角 */
+    el('chars').addEventListener('click', function (e) {
+      var card = e.target.closest('[data-char]');
+      if (!card) return;
+      ui.pickedChar = card.getAttribute('data-char');
+      Audio.click();
+      renderSelect();
+    });
+
+    el('btn-back-title').addEventListener('click', function () {
+      Audio.click();
+      renderTitle();
+      showScreen('title');
+    });
+
+    el('btn-enter-school').addEventListener('click', function () {
+      if (!ui.pickedChar) return;
+      state.characterId = ui.pickedChar;
+      state.pos = { x: CFG.world.start.x, y: CFG.world.start.y };
+      saveProgress();
+      Audio.enter();
+      renderMap();
+      showScreen('map');
+    });
+
+    /* 地图 */
+    el('map-canvas').addEventListener('click', function (e) {
+      var g = e.target.closest('[data-region]');
+      if (!g) return;
+      openRegion(g.getAttribute('data-region'));
+    });
+
+    /* 地图 HUD */
     el('btn-sound').addEventListener('click', function () {
       state.muted = !state.muted;
       saveProgress();
@@ -672,53 +886,75 @@
     });
 
     el('btn-reset').addEventListener('click', function () {
-      if (!window.confirm('确定清空全部进度（分数、星级、XP）吗？此操作不可撤销。')) return;
+      if (!window.confirm('清空全部进度（角色、分数、星级）并回到选择角色？')) return;
+      try { window.localStorage.removeItem(STORE); } catch (err) { /* 忽略 */ }
+      state.characterId = null;
       state.scores = {};
       state.stars = {};
-      saveProgress();
-      renderMap();
-      Audio.click();
+      state.seen = {};
+      state.pos = { x: CFG.world.start.x, y: CFG.world.start.y };
+      renderTitle();
+      showScreen('title');
     });
 
-    el('stage').addEventListener('click', function (e) {
+    /* 弹层内交互 */
+    el('panel').addEventListener('click', function (e) {
       var opt = e.target.closest('[data-opt]');
-      if (opt) { pickOption(Number(opt.getAttribute('data-opt'))); return; }
+      if (opt) { answer(Number(opt.getAttribute('data-opt'))); return; }
 
-      var tile = e.target.closest('[data-tile]');
-      if (tile) { toggleTile(Number(tile.getAttribute('data-tile'))); return; }
+      var rune = e.target.closest('[data-rune]');
+      if (rune) { toggleRune(Number(rune.getAttribute('data-rune'))); return; }
+
+      var floor = e.target.closest('[data-level]');
+      if (floor) {
+        if (floor.disabled) return;
+        startBattle(floor.getAttribute('data-level'));
+        return;
+      }
 
       var btn = e.target.closest('[data-action]');
       if (!btn) return;
       var action = btn.getAttribute('data-action');
-      if (action === 'exit') closeChallenge();
-      else if (action === 'next' && btn.hasAttribute('data-next')) openChallenge(btn.getAttribute('data-next'));
-      else if (action === 'next') goNext();
-      else if (action === 'finish') finishLevel();
-      else if (action === 'retry') { var id = session.levelId; openChallenge(id); }
-    });
 
-    el('stage').addEventListener('input', function (e) {
-      if (e.target.id === 'self-note' && session) session.note = e.target.value;
-    });
-
-    document.addEventListener('keydown', function (e) {
-      if (!session) return;
-      if (e.key === 'Escape') { closeChallenge(); return; }
-      if (session.stage === 'choice') {
-        if (!session.locked && /^[1-4]$/.test(e.key)) {
-          var f = findLevel(session.levelId);
-          var idx = Number(e.key) - 1;
-          if (idx < f.level.choices[session.qIndex].options.length) {
-            e.preventDefault();
-            pickOption(idx);
-          }
-        } else if (session.locked && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          goNext();
+      if (action === 'close') {
+        closeOverlay();
+      } else if (action === 'dialog') {
+        var dlg = ui.dialog;
+        if (!dlg) return;
+        if (dlg.i < dlg.lines.length - 1) {
+          dlg.i += 1;
+          Audio.click();
+          renderPanel();
+        } else {
+          Audio.click();
         }
-      } else if (session.stage === 'self' && e.key === 'Enter') {
+      } else if (action === 'next') {
+        battleNext();
+      } else if (action === 'settle') {
+        settle();
+      } else if (action === 'retry') {
+        var id = ui.battle ? ui.battle.levelId : null;
+        if (id) startBattle(id);
+      } else if (action === 'next-level') {
+        var next = btn.getAttribute('data-next');
+        if (next) startBattle(next);
+      }
+    });
+
+    /* 键盘 */
+    document.addEventListener('keydown', function (e) {
+      if (el('overlay').hidden) return;
+      if (e.key === 'Escape') { closeOverlay(); return; }
+      if (ui.stage === 'battle' && !ui.battle.locked && /^[1-4]$/.test(e.key)) {
+        var lv = findLevel(ui.battle.levelId).level;
+        var idx = Number(e.key) - 1;
+        if (idx < lv.choices[ui.battle.qIndex].options.length) {
+          e.preventDefault();
+          answer(idx);
+        }
+      } else if (ui.stage === 'battle' && ui.battle.locked && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
-        finishLevel();
+        battleNext();
       }
     });
   }
@@ -726,8 +962,14 @@
   /* ---------------- 启动 ---------------- */
   function init() {
     loadProgress();
-    renderMap();
+    renderTitle();
     bindEvents();
+    if (state.characterId) {
+      renderMap();
+      showScreen('map');
+    } else {
+      showScreen('title');
+    }
   }
 
   if (document.readyState === 'loading') {
