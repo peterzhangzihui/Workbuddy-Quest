@@ -87,6 +87,10 @@ h1, h2, h3, p { margin: 0; }
   place-items: center;
   overflow: hidden;
   text-align: center;
+  min-height: 100vh;
+  background:
+    linear-gradient(180deg, rgba(5, 9, 17, 0.42) 0%, rgba(5, 9, 17, 0.66) 60%, rgba(5, 9, 17, 0.9) 100%),
+    url('../assets/bg-title.jpg') center/cover no-repeat;
 }
 
 .title-glow {
@@ -131,7 +135,15 @@ h1, h2, h3, p { margin: 0; }
 .title-foot { font-size: 11.5px; color: var(--dim); }
 
 /* ================= 选角屏 ================= */
-.screen-select { display: grid; place-items: center; padding: 44px 20px; }
+.screen-select {
+  display: grid;
+  place-items: center;
+  padding: 44px 20px;
+  min-height: 100vh;
+  background:
+    linear-gradient(180deg, rgba(5, 9, 17, 0.72) 0%, rgba(5, 9, 17, 0.86) 100%),
+    url('../assets/bg-map.jpg') center/cover no-repeat fixed;
+}
 
 .select-inner { display: grid; gap: 16px; width: min(1000px, 100%); justify-items: center; text-align: center; }
 
@@ -279,14 +291,15 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 18px;
   border: 1px solid var(--line);
   overflow: hidden;
-  background: #070d18;
-  box-shadow: inset 0 0 70px rgba(79, 140, 255, 0.1), 0 18px 44px rgba(0, 0, 0, 0.45);
+  height: clamp(440px, 66vh, 680px);
+  background: url('../assets/bg-map.jpg') center/cover no-repeat;
+  box-shadow: inset 0 0 70px rgba(6, 11, 22, 0.7), 0 18px 44px rgba(0, 0, 0, 0.45);
 }
 
-.worldmap { display: block; width: 100%; height: auto; }
+.worldmap { display: block; width: 100%; height: 100%; }
 
-.road { stroke-width: 3; stroke-dasharray: 8 10; stroke: #2a3a5c; opacity: 0.9; }
-.road.is-on { stroke-width: 4; stroke-dasharray: none; opacity: 1; filter: drop-shadow(0 0 6px currentColor); }
+.road { stroke-width: 4; stroke-dasharray: 10 12; stroke: #5b8be0; opacity: 0.85; filter: drop-shadow(0 0 4px rgba(91, 139, 224, 0.5)); }
+.road.is-on { stroke-width: 5; stroke-dasharray: none; opacity: 1; filter: drop-shadow(0 0 8px currentColor); }
 
 .portal-name { fill: #9db6e6; font-size: 12px; letter-spacing: 0.1em; }
 .portal-count { fill: #eaf0fb; font-size: 17px; font-weight: 800; }
@@ -294,11 +307,11 @@ h1, h2, h3, p { margin: 0; }
 
 @keyframes breathe { 0%, 100% { opacity: 0.78; } 50% { opacity: 1; } }
 
-.region { cursor: pointer; }
-.region:hover { filter: brightness(1.18) drop-shadow(0 0 12px rgba(79, 140, 255, 0.35)); }
+.region { cursor: pointer; filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.5)); }
+.region:hover { filter: brightness(1.2) drop-shadow(0 0 14px rgba(120, 165, 255, 0.5)); }
 .region-hit { cursor: pointer; }
-.region-name { fill: #cfdcef; font-size: 15px; font-weight: 700; }
-.region-status { fill: #7d8fb0; font-size: 11.5px; }
+.region-name { fill: #eaf0fb; font-size: 15px; font-weight: 800; paint-order: stroke; stroke: rgba(6, 11, 22, 0.85); stroke-width: 3px; }
+.region-status { fill: #a9b8d4; font-size: 11.5px; paint-order: stroke; stroke: rgba(6, 11, 22, 0.8); stroke-width: 3px; }
 .region.is-lit .region-name { fill: #ffffff; }
 .region.is-lit .region-status { fill: var(--ok); }
 
@@ -361,37 +374,55 @@ h1, h2, h3, p { margin: 0; }
 
 .scene-art {
   position: relative;
-  height: 272px;
+  height: 300px;
   border-radius: 14px;
   border: 1px solid var(--line);
   overflow: hidden;
-  background: radial-gradient(circle at 50% 130%, color-mix(in srgb, var(--rc) 30%, transparent), #080f1c 72%);
+  background-color: #080f1c;
+  background-size: cover;
+  background-position: center;
 }
 
-.art-layer { position: absolute; inset: 0; opacity: 0.9; }
-
-.art-hall {
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 52px),
-    linear-gradient(180deg, transparent 64%, rgba(0, 0, 0, 0.45) 64%);
+.art-tint {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--rc) 14%, transparent);
+  mix-blend-mode: screen;
 }
-.art-library {
+.art-vignette {
+  position: absolute;
+  inset: 0;
   background:
-    repeating-linear-gradient(90deg, color-mix(in srgb, var(--rc) 26%, transparent) 0 9px, transparent 9px 30px),
-    linear-gradient(180deg, transparent 70%, rgba(0, 0, 0, 0.45) 70%);
+    linear-gradient(180deg, rgba(4, 8, 16, 0.55) 0%, transparent 34%, transparent 62%, rgba(4, 8, 16, 0.88) 100%),
+    radial-gradient(circle at 50% 40%, transparent 46%, rgba(4, 8, 16, 0.55) 100%);
 }
-.art-workshop {
-  background:
-    radial-gradient(circle at 22% 34%, color-mix(in srgb, var(--rc) 32%, transparent) 0 26px, transparent 27px),
-    radial-gradient(circle at 78% 46%, color-mix(in srgb, var(--rc) 26%, transparent) 0 18px, transparent 19px),
-    radial-gradient(circle at 52% 26%, color-mix(in srgb, var(--rc) 18%, transparent) 0 12px, transparent 13px),
-    linear-gradient(180deg, transparent 72%, rgba(0, 0, 0, 0.45) 72%);
+.art-rays {
+  position: absolute;
+  inset: -40% -20%;
+  background: conic-gradient(from 140deg at 62% 0%, transparent 0deg, color-mix(in srgb, var(--rc) 16%, transparent) 18deg, transparent 40deg);
+  mix-blend-mode: screen;
+  animation: raySway 9s ease-in-out infinite alternate;
 }
-.art-stage {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--rc) 42%, transparent) 0%, transparent 58%),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.3) 0 16px, transparent 16px 30px),
-    linear-gradient(180deg, transparent 74%, rgba(0, 0, 0, 0.5) 74%);
+@keyframes raySway {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(4deg); }
+}
+.art-particles {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 18% 30%, rgba(255, 255, 255, 0.7), transparent 100%),
+    radial-gradient(1.5px 1.5px at 42% 58%, rgba(255, 255, 255, 0.5), transparent 100%),
+    radial-gradient(2px 2px at 66% 24%, rgba(255, 255, 255, 0.6), transparent 100%),
+    radial-gradient(1.5px 1.5px at 82% 52%, rgba(255, 255, 255, 0.45), transparent 100%),
+    radial-gradient(2px 2px at 28% 72%, rgba(255, 255, 255, 0.4), transparent 100%),
+    radial-gradient(1.5px 1.5px at 74% 78%, rgba(255, 255, 255, 0.5), transparent 100%);
+  animation: particleDrift 12s linear infinite;
+}
+@keyframes particleDrift {
+  from { transform: translateY(0); opacity: 0.5; }
+  50% { opacity: 1; }
+  to { transform: translateY(-26px); opacity: 0.5; }
 }
 
 .npc {
@@ -816,6 +847,45 @@ h1, h2, h3, p { margin: 0; }
   100% { transform: translateY(26px) rotate(72deg) scale(0.6); opacity: 0.25; }
 }
 
+/* 受击 / 命中 / 格挡 反馈 */
+.fighter-art svg { transition: transform 0.18s var(--ease), filter 0.18s var(--ease); }
+
+.fighter.enemy.is-hit .fighter-art svg { animation: hitFlash 0.42s ease; }
+@keyframes hitFlash {
+  0% { transform: translateX(0); filter: brightness(1) drop-shadow(0 10px 16px rgba(0, 0, 0, 0.45)); }
+  22% { transform: translateX(9px) scale(1.06); filter: brightness(2.6) saturate(0.2) drop-shadow(0 0 20px rgba(255, 255, 255, 0.8)); }
+  55% { transform: translateX(-4px); filter: brightness(1.5); }
+  100% { transform: translateX(0); filter: brightness(1) drop-shadow(0 10px 16px rgba(0, 0, 0, 0.45)); }
+}
+
+.fighter.me.is-hurt .fighter-art svg { animation: hurtFlash 0.45s ease; }
+@keyframes hurtFlash {
+  0% { transform: scaleX(-1) translateX(0); filter: brightness(1); }
+  22% { transform: scaleX(-1) translateX(-8px) rotate(-3deg); filter: brightness(2) saturate(3) hue-rotate(-40deg); }
+  55% { transform: scaleX(-1) translateX(4px) rotate(2deg); }
+  100% { transform: scaleX(-1) translateX(0); filter: brightness(1); }
+}
+
+.fighter.me.is-block .fighter-art svg { animation: blockFlash 0.35s ease; }
+@keyframes blockFlash {
+  0% { transform: scaleX(-1) scale(1); filter: brightness(1); }
+  35% { transform: scaleX(-1) scale(1.1); filter: brightness(1.8) drop-shadow(0 0 16px #9dc0ff); }
+  100% { transform: scaleX(-1) scale(1); filter: brightness(1); }
+}
+
+.arena { position: relative; }
+.arena.is-impact::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  background: radial-gradient(circle at 28% 50%, rgba(255, 255, 255, 0.34), transparent 52%);
+  animation: impactFade 0.38s ease forwards;
+  pointer-events: none;
+  z-index: 5;
+}
+@keyframes impactFade { from { opacity: 1; } to { opacity: 0; } }
+
 /* ================= KO 画面 ================= */
 .ko {
   position: relative;
@@ -956,6 +1026,16 @@ h1, h2, h3, p { margin: 0; }
   60% { transform: scale(1.12); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
+
+/* ================= 交互反馈 ================= */
+.btn-primary:active:not(:disabled),
+.chip-btn:active:not(.is-static),
+.opt:active:not(:disabled),
+.floor:active:not(:disabled),
+.char-card:active,
+.rune:active { transform: scale(0.97); }
+
+.opt, .floor, .char-card, .rune, .region { transition: transform 0.14s var(--ease), filter 0.16s, border-color 0.16s, box-shadow 0.16s, background 0.16s; }
 
 /* ================= 响应式 ================= */
 @media (max-width: 980px) {

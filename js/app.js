@@ -258,31 +258,32 @@
   }
 
   function buildingSVG(kind, color) {
-    var base = '<rect x="-56" y="-64" width="112" height="64" rx="8" fill="#0f1a2c" stroke="' + color + '" stroke-opacity="0.5"/>';
+    var glow = '<ellipse cx="0" cy="-40" rx="62" ry="52" fill="' + color + '" opacity="0.14"/>';
+    var base = '<rect x="-56" y="-64" width="112" height="64" rx="8" fill="#16263f" stroke="' + color + '" stroke-width="1.5" stroke-opacity="0.9"/>';
     var roof = '', extra = '';
     if (kind === 'hall') {
-      roof = '<polygon points="0,-110 -66,-64 66,-64" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
-      extra = '<rect x="-13" y="-34" width="26" height="34" rx="3" fill="' + color + '" fill-opacity="0.55"/>'
-        + '<rect x="-42" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.35"/>'
-        + '<rect x="24" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.35"/>';
+      roof = '<polygon points="0,-110 -66,-64 66,-64" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '" stroke-opacity="0.95"/>';
+      extra = '<rect x="-13" y="-34" width="26" height="34" rx="3" fill="' + color + '" fill-opacity="0.8"/>'
+        + '<rect x="-42" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.6"/>'
+        + '<rect x="24" y="-46" width="18" height="14" rx="2" fill="' + color + '" fill-opacity="0.6"/>';
     } else if (kind === 'library') {
-      roof = '<path d="M-42,-64 Q0,-120 42,-64 Z" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
-      extra = '<rect x="-40" y="-52" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>'
-        + '<rect x="-40" y="-38" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>'
-        + '<rect x="-40" y="-24" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.3"/>';
+      roof = '<path d="M-42,-64 Q0,-120 42,-64 Z" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '" stroke-opacity="0.95"/>';
+      extra = '<rect x="-40" y="-52" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.55"/>'
+        + '<rect x="-40" y="-38" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.55"/>'
+        + '<rect x="-40" y="-24" width="80" height="8" rx="2" fill="' + color + '" fill-opacity="0.55"/>';
     } else if (kind === 'workshop') {
-      roof = '<polygon points="-56,-64 56,-64 40,-94 -40,-94" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      roof = '<polygon points="-56,-64 56,-64 40,-94 -40,-94" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '" stroke-opacity="0.95"/>';
       extra = '<circle cx="0" cy="-112" r="16" fill="none" stroke="' + color + '" stroke-width="5" stroke-dasharray="6 5"/>'
         + '<circle cx="0" cy="-112" r="5" fill="' + color + '"/>'
-        + '<rect x="-38" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.35"/>'
-        + '<rect x="22" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.35"/>';
+        + '<rect x="-38" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.6"/>'
+        + '<rect x="22" y="-52" width="16" height="16" rx="2" fill="' + color + '" fill-opacity="0.6"/>';
     } else {
-      roof = '<path d="M-58,-64 Q0,-126 58,-64 Z" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-opacity="0.6"/>';
+      roof = '<path d="M-58,-64 Q0,-126 58,-64 Z" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '" stroke-opacity="0.95"/>';
       extra = '<line x1="0" y1="-124" x2="0" y2="-142" stroke="' + color + '" stroke-width="3"/>'
         + '<polygon points="0,-142 24,-134 0,-126" fill="' + color + '"/>'
-        + '<path d="M-30,-64 L-30,-20 Q0,-4 30,-20 L30,-64 Z" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-opacity="0.4"/>';
+        + '<path d="M-30,-64 L-30,-20 Q0,-4 30,-20 L30,-64 Z" fill="' + color + '" fill-opacity="0.4" stroke="' + color + '" stroke-opacity="0.8"/>';
     }
-    return base + roof + extra;
+    return glow + base + roof + extra;
   }
 
   function chestSVG(color) {
@@ -293,6 +294,12 @@
       + '<rect x="54" y="40" width="12" height="18" rx="3" fill="' + color + '"/>'
       + '<circle cx="60" cy="60" r="4" fill="#2a1604"/>'
       + '</svg>';
+  }
+
+  // 场景装饰 → 背景图文件名
+  function decorImage(decor) {
+    var map = { hall: 'scene-hall.jpg', library: 'scene-library.jpg', workshop: 'scene-workshop.jpg', stage: 'scene-theater.jpg' };
+    return map[decor] || 'scene-hall.jpg';
   }
 
   /* ---------------- 屏幕切换 ---------------- */
@@ -357,7 +364,7 @@
       + '<stop offset="0%" stop-color="#4f8cff"/><stop offset="100%" stop-color="#a06bff"/>'
       + '</linearGradient>'
       + '</defs>'
-      + '<rect width="' + W + '" height="' + H + '" fill="url(#ground)"/>';
+      + '<rect width="' + W + '" height="' + H + '" fill="rgba(6,11,22,0.66)"/>';
 
     var grid = '<g class="grid" stroke="#1b2740" stroke-width="1" opacity="0.55">';
     for (var gx = 100; gx < W; gx += 100) grid += '<line x1="' + gx + '" y1="0" x2="' + gx + '" y2="' + H + '"/>';
@@ -369,7 +376,7 @@
       var line = regionLine(r);
       var on = clearedOf(r) > 0;
       svg += '<line class="road' + (on ? ' is-on' : '') + '" x1="' + CFG.world.start.x + '" y1="' + CFG.world.start.y
-        + '" x2="' + r.x + '" y2="' + r.y + '" stroke="' + (on ? line.color : '#2a3a5c') + '"/>';
+        + '" x2="' + r.x + '" y2="' + r.y + '" stroke="' + (on ? line.color : '#5b8be0') + '" stroke-width="5" stroke-linecap="round"/>';
     });
 
     var done = clearedCount();
@@ -499,8 +506,11 @@
       + '</div>'
       + '<span class="chip-btn is-static">守卫 · ' + esc(r.guardian.name) + '</span>'
       + '</header>'
-      + '<div class="scene-art">'
-      + '<div class="art-layer art-' + r.decor + '"></div>'
+      + '<div class="scene-art" style="background-image:url(\'assets/' + decorImage(r.decor) + '\')">'
+      + '<div class="art-tint"></div>'
+      + '<div class="art-vignette"></div>'
+      + '<div class="art-rays"></div>'
+      + '<div class="art-particles"></div>'
       + '<div class="npc">'
       + '<div class="npc-art">' + avatarSVG(line.color, '#dfe9ff', 'npc-svg') + '</div>'
       + '<span class="npc-name">' + esc(r.npc.name) + '</span>'
@@ -569,6 +579,13 @@
     if (!root) return;
     root.classList.add('is-shake');
     setTimeout(function () { root.classList.remove('is-shake'); }, 420);
+  }
+
+  function flash(sel, cls) {
+    var n = qs(sel);
+    if (!n) return;
+    n.classList.add(cls);
+    setTimeout(function () { n.classList.remove(cls); }, 480);
   }
 
   function renderBattle() {
@@ -670,18 +687,22 @@
       b.enemyHp = Math.max(0, b.enemyHp - CFG.battle.enemyHpPerQuestion);
       Audio.hit(b.combo);
       floatText('.fighter.enemy', '命中 -1', 'is-hit');
+      flash('.fighter.enemy', 'is-hit');
+      flash('.arena', 'is-impact');
     } else if (b.shield > 0) {
       b.shield -= 1;
       b.blocked = true;
       b.combo = 0;
       Audio.block();
       floatText('.fighter.me', '护甲挡下', 'is-block');
+      flash('.fighter.me', 'is-block');
     } else {
       b.hearts = Math.max(0, b.hearts - 1);
       b.combo = 0;
       Audio.hurt();
       shake();
       floatText('.fighter.me', '-1 ♥', 'is-hurt');
+      flash('.fighter.me', 'is-hurt');
     }
     renderBattle();
 
