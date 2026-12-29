@@ -1,51 +1,97 @@
 /* ============================================================
- * Workbuddy Quest · 玩法逻辑与界面渲染（MVP）
- * 依赖：js/config.js（全部文案 / 关卡 / 题目）
+ * Workbuddy Quest · 游戏逻辑（一题一屏 / 即时判定 / 连击 / 星级）
+ * 依赖：js/config.js（全部文案 / 关卡 / 题目 / 数值规则）
  * ============================================================ */
 (function () {
   'use strict';
 
   var CFG = window.WQ_CONFIG;
-  var STORE_KEY = 'workbuddy-quest:v1';
+  var TIER = CFG.tierMeta;
+  var STORE_KEY = 'workbuddy-quest:v2';
 
-  var state = {
-    scores: {},   // { levelId: 历史最高得分 }
-    drafts: {},   // { levelId: { choices:{题号:选项}, checks:{项号:true}, note:'' } }
-    levelId: null,
-    result: null  // 本次提交的判定结果
-  };
+  var state = { scores: {}, stars: {}, muted: false };
+  var session = null;
 
   /* ---------------- 小工具 ---------------- */
   function el(id) { return document.getElementById(id); }
+  function qs(sel, root) { return (root || document).querySelector(sel); }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function starStr(n) {
+    n = Math.max(0, Math.min(3, n || 0));
+    return new Array(n + 1).join('★') + new Array(3 - n + 1).join('☆');
+  }
 
-  /* ---------------- 进度存储 ---------------- */
+  /* ---------------- 存储 ---------------- */
   function loadProgress() {
     try {
       var raw = window.localStorage.getItem(STORE_KEY);
-      if (!raw) return {};
-      var data = JSON.parse(raw);
-      if (data && data.scores && typeof data.scores === 'object') return data.scores;
-      return {};
-    } catch (e) {
-      return {}; // 存储不可用时降级为仅本次会话有效
-    }
+      if (!raw) return;
+      var d = JSON.parse(raw);
+      if (d && d.scores && typeof d.scores === 'object') state.scores = d.scores;
+      if (d && d.stars && typeof d.stars === 'object') state.stars = d.stars;
+      state.muted = !!(d && d.muted);
+    } catch (e) { /* 存储不可用时按空进度运行 */ }
   }
 
   function saveProgress() {
     try {
       window.localStorage.setItem(STORE_KEY, JSON.stringify({
-        version: CFG.version,
+        version: 2,
         scores: state.scores,
+        stars: state.stars,
+        muted: state.muted,
         updatedAt: new Date().toISOString()
       }));
-    } catch (e) { /* 忽略：隐私模式等场景下不可写 */ }
+    } catch (e) { /* 隐私模式等场景下不可写，忽略 */ }
   }
+
+  /* ---------------- 音效（WebAudio 合成，无外部资源） ---------------- */
+  var Audio = (function () {
+    var ctx = null;
+    function ac() {
+      if (ctx) return ctx;
+      try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ctx = null; }
+      return ctx;
+    }
+    function beep(freq, dur, type, vol, delay) {
+      if (state.muted) return;
+      var c = ac();
+      if (!c) return;
+      var t0 = c.currentTime + (delay || 0);
+      var osc = c.createOscillator();
+      var gain = c.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(vol || 0.07, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.03);
+    }
+    return {
+      unlock: function () { var c = ac(); if (c && c.state === 'suspended') c.resume(); },
+      click: function () { beep(520, 0.06, 'triangle', 0.05); },
+      swoosh: function () { beep(300, 0.09, 'sine', 0.04); beep(470, 0.08, 'sine', 0.03, 0.06); },
+      correct: function (combo) {
+        var base = 620 + Math.min(combo || 1, 5) * 70;
+        beep(base, 0.09, 'triangle', 0.08);
+        beep(base * 1.5, 0.12, 'triangle', 0.055, 0.07);
+      },
+      wrong: function () { beep(190, 0.16, 'sawtooth', 0.06); beep(140, 0.2, 'sawtooth', 0.05, 0.08); },
+      timeout: function () { beep(300, 0.12, 'square', 0.05); beep(200, 0.18, 'square', 0.05, 0.12); },
+      tile: function (on) { beep(on ? 780 : 420, 0.05, 'sine', 0.05); },
+      star: function (i) { beep(700 + i * 170, 0.14, 'triangle', 0.07, i * 0.13); },
+      pass: function () { [523, 659, 784, 1047].forEach(function (f, i) { beep(f, 0.18, 'triangle', 0.07, i * 0.1); }); },
+      fail: function () { [400, 320, 240].forEach(function (f, i) { beep(f, 0.16, 'sine', 0.05, i * 0.1); }); }
+    };
+  })();
 
   /* ---------------- 数据查询 ---------------- */
   function findLevel(levelId) {
@@ -60,10 +106,6 @@
     return null;
   }
 
-  function maxScore(tier) { return CFG.scoring.baseByTier[tier]; }
-  function isCleared(id) { return typeof state.scores[id] === 'number'; }
-  function isUnlocked(line, idx) { return idx === 0 || isCleared(line.levels[idx - 1].id); }
-
   function allLevels() {
     var out = [];
     CFG.lines.forEach(function (line) {
@@ -72,16 +114,15 @@
     return out;
   }
 
+  function maxScoreOf(tier) { return CFG.scoring.baseByTier[tier]; }
+  function isCleared(id) { return typeof state.scores[id] === 'number'; }
+  function isUnlocked(line, idx) { return idx === 0 || isCleared(line.levels[idx - 1].id); }
+
   function maxTotal() {
-    return allLevels().reduce(function (sum, item) { return sum + maxScore(item.level.tier); }, 0);
+    return allLevels().reduce(function (a, it) { return a + maxScoreOf(it.level.tier); }, 0);
   }
   function totalScore() {
-    return allLevels().reduce(function (sum, item) {
-      return sum + (isCleared(item.level.id) ? state.scores[item.level.id] : 0);
-    }, 0);
-  }
-  function clearedLevelCount() {
-    return allLevels().filter(function (item) { return isCleared(item.level.id); }).length;
+    return allLevels().reduce(function (a, it) { return a + (isCleared(it.level.id) ? state.scores[it.level.id] : 0); }, 0);
   }
   function breadthCount() {
     return CFG.lines.filter(function (line) {
@@ -89,510 +130,604 @@
     }).length;
   }
   function depthAvg() {
+    if (!CFG.lines.length) return 0;
     var sum = 0;
     CFG.lines.forEach(function (line) {
-      var n = line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
-      sum += n;
+      sum += line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
     });
-    return CFG.lines.length ? sum / CFG.lines.length : 0;
+    return sum / CFG.lines.length;
   }
-  function pickRank(ratio) {
-    var hit = CFG.ranks[CFG.ranks.length - 1];
-    CFG.ranks.forEach(function (r) { if (ratio + 1e-9 >= r.min) { if (r.min >= hit.min) hit = r; } });
-    return hit;
+  function totalStars() {
+    return allLevels().reduce(function (a, it) { return a + (state.stars[it.level.id] || 0); }, 0);
+  }
+  function starFor(ratio) {
+    var list = CFG.scoring.stars;
+    for (var i = 0; i < list.length; i++) {
+      if (ratio + 1e-9 >= list[i].min) return list[i].count;
+    }
+    return 0;
+  }
+  function xpOf(levelId) {
+    if (!isCleared(levelId)) return 0;
+    return Math.round(state.scores[levelId] / 10) + (state.stars[levelId] || 0) * 10;
+  }
+  function totalXp() {
+    return allLevels().reduce(function (a, it) { return a + xpOf(it.level.id); }, 0);
+  }
+  function playerLevel(xp) {
+    return Math.floor(xp / CFG.leveling.xpPerLevel) + 1;
+  }
+  function titleOf(lv) {
+    var titles = CFG.leveling.titles;
+    for (var i = 0; i < titles.length; i++) {
+      if (lv >= titles[i].min) return titles[i].name;
+    }
+    return titles[titles.length - 1].name;
   }
 
-  function getDraft(levelId) {
-    if (!state.drafts[levelId]) state.drafts[levelId] = { choices: {}, checks: {}, note: '' };
-    var d = state.drafts[levelId];
-    d.choices = d.choices || {};
-    d.checks = d.checks || {};
-    d.note = typeof d.note === 'string' ? d.note : '';
-    return d;
-  }
-
-  /* ---------------- 视图切换 ---------------- */
-  function showView(name) {
-    el('view-map').hidden = name !== 'map';
-    el('view-level').hidden = name !== 'level';
-    window.scrollTo(0, 0);
+  function animateNumber(node, to) {
+    var from = parseInt(node.textContent.replace(/[^\d-]/g, ''), 10);
+    if (isNaN(from)) from = 0;
+    if (from === to) { node.textContent = String(to); return; }
+    var start = (window.performance && performance.now) ? performance.now() : Date.now();
+    var dur = 620;
+    function frame(t) {
+      var now = (window.performance && performance.now) ? performance.now() : Date.now();
+      var p = Math.min(1, (now - start) / dur);
+      var eased = 1 - Math.pow(1 - p, 3);
+      node.textContent = String(Math.round(from + (to - from) * eased));
+      if (p < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
   }
 
   /* ============================================================
-   * 视图一：能力地图
+   * 技能轨道星图
    * ============================================================ */
-  function statHTML(label, value, unit, hint) {
-    return '<div class="stat">'
-      + '<span class="stat-label">' + esc(label) + '</span>'
-      + '<span class="stat-value">' + esc(value)
-      + (unit ? '<span class="stat-unit">' + esc(unit) + '</span>' : '') + '</span>'
-      + '<span class="stat-hint">' + esc(hint) + '</span>'
-      + '</div>';
-  }
+  function trackHTML(line, li) {
+    var clearedCount = line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
+    var starsInLine = line.levels.reduce(function (a, lv) { return a + (state.stars[lv.id] || 0); }, 0);
+    var currentIdx = -1;
+    line.levels.forEach(function (lv, i) {
+      if (currentIdx < 0 && !isCleared(lv.id) && isUnlocked(line, i)) currentIdx = i;
+    });
 
-  function nodeHTML(line, lv, idx) {
-    var cleared = isCleared(lv.id);
-    var unlocked = isUnlocked(line, idx);
-    var cls = cleared ? 'is-cleared' : (unlocked ? 'is-open' : 'is-locked');
-    var statusText = cleared ? '已通关' : (unlocked ? '可挑战' : '未解锁');
-    var right = cleared
-      ? '得分 ' + state.scores[lv.id] + ' / ' + maxScore(lv.tier)
-      : '满分 ' + maxScore(lv.tier);
-    return '<button type="button" class="node ' + cls + '" data-level="' + lv.id + '"'
-      + (unlocked ? '' : ' disabled') + '>'
-      + '<span class="node-tier">' + CFG.tierMeta[lv.tier].name + ' · ' + CFG.tierMeta[lv.tier].code + '</span>'
-      + '<span class="node-title">' + esc(lv.title) + '</span>'
-      + '<span class="node-status">' + statusText + '</span>'
-      + '<span class="node-score">' + esc(right) + '</span>'
-      + '</button>';
+    var nodes = line.levels.map(function (lv, i) {
+      var cleared = isCleared(lv.id);
+      var unlocked = isUnlocked(line, i);
+      var cls = cleared ? 'is-cleared' : (unlocked ? (i === currentIdx ? 'is-current' : 'is-open') : 'is-locked');
+      var meta;
+      if (cleared) {
+        meta = '<span class="pnode-stars">' + starStr(state.stars[lv.id]) + '</span>'
+          + '<span class="pnode-score">' + state.scores[lv.id] + ' 分</span>';
+      } else if (unlocked) {
+        meta = '<span class="pnode-score">点击开始挑战</span>';
+      } else {
+        meta = '<span class="pnode-score">未解锁</span>';
+      }
+      return '<button type="button" class="pnode ' + cls + '" data-level="' + lv.id + '"'
+        + (unlocked ? '' : ' disabled') + '>'
+        + '<span class="pnode-dot"><span class="pnode-code">' + TIER[lv.tier].code + '</span></span>'
+        + '<span class="pnode-tier">' + TIER[lv.tier].name + '</span>'
+        + '<span class="pnode-name">' + esc(lv.title) + '</span>'
+        + '<span class="pnode-meta">' + meta + '</span>'
+        + '</button>';
+    }).join('');
+
+    /* 连线点亮比例：0 关 0%，1 关 50%，2 关及以上 100% */
+    var railFill = Math.min(clearedCount, 2) / 2 * 100;
+
+    return '<article class="card track-card" style="--line-color:' + line.color + '">'
+      + '<header class="track-head">'
+      + '<span class="track-index">' + pad(li + 1) + '</span>'
+      + '<div class="track-titles">'
+      + '<h2 class="track-name">' + esc(line.name) + '</h2>'
+      + '<p class="track-tag">' + esc(line.tag) + '</p>'
+      + '</div>'
+      + '<span class="track-stars">★ ' + starsInLine + ' / ' + (line.levels.length * 3) + '</span>'
+      + '<span class="track-count">' + clearedCount + ' / ' + line.levels.length + ' 关</span>'
+      + '</header>'
+      + '<p class="track-desc">' + esc(line.desc) + '</p>'
+      + '<div class="rail">'
+      + '<div class="rail-line"><div class="rail-fill" style="width:' + railFill + '%"></div></div>'
+      + '<div class="rail-nodes">' + nodes + '</div>'
+      + '</div>'
+      + '</article>';
   }
 
   function renderMap() {
-    el('app-title').textContent = CFG.meta.title;
+    var xp = totalXp();
+    var lvl = playerLevel(xp);
+    var into = xp % CFG.leveling.xpPerLevel;
+
     el('app-subtitle').textContent = CFG.meta.subtitle;
     el('content-notice').textContent = CFG.meta.contentNotice;
+    el('player-title').textContent = titleOf(lvl);
+    el('avatar-lv').textContent = lvl;
+    el('xp-level').textContent = lvl;
+    el('xp-fill').style.width = (into / CFG.leveling.xpPerLevel * 100) + '%';
+    el('xp-text').textContent = into + ' / ' + CFG.leveling.xpPerLevel + ' XP';
+    el('btn-sound').textContent = state.muted ? '音效：关' : '音效：开';
 
-    var total = totalScore();
-    var maxT = maxTotal();
-    var totalLevels = allLevels().length;
-    var ratio = maxT ? total / maxT : 0;
+    animateNumber(el('stat-score'), totalScore());
+    el('stat-score-max').textContent = '/ ' + maxTotal();
+    el('stat-breadth').textContent = breadthCount();
+    el('stat-breadth-max').textContent = '/ ' + CFG.lines.length;
+    el('stat-depth').textContent = depthAvg().toFixed(1);
+    el('stat-stars').textContent = totalStars();
+    el('stat-stars-max').textContent = '/ ' + (3 * allLevels().length);
 
-    el('stats').innerHTML =
-      statHTML('总体能力分', String(total), ' / ' + maxT, '满分 ' + maxT + ' 分')
-      + statHTML('广度（已通关线条数）', String(breadthCount()), ' / ' + CFG.lines.length, '能力线共 ' + CFG.lines.length + ' 条')
-      + statHTML('深度（各线平均级别）', depthAvg().toFixed(1), ' / 3', '每条线低 / 中 / 高三阶')
-      + statHTML('已通关关卡', String(clearedLevelCount()), ' / ' + totalLevels, '共 ' + totalLevels + ' 关');
-
-    var rank = pickRank(ratio);
-    var nextRank = null;
-    CFG.ranks.forEach(function (r) {
-      if (r.min > ratio + 1e-9 && (!nextRank || r.min < nextRank.min)) nextRank = r;
-    });
-    el('rank-value').textContent = rank.name;
-    el('rank-fill').style.width = (ratio > 0 ? Math.max(ratio * 100, 2) : 0) + '%';
-    el('rank-hint').textContent = nextRank
-      ? '距「' + nextRank.name + '」还差 ' + Math.ceil(nextRank.min * maxT - total) + ' 分'
-      : '已达成最高评级：全部通关，完全掌握工具。';
-
-    el('lines').innerHTML = CFG.lines.map(function (line, li) {
-      var clearedInLine = line.levels.filter(function (lv) { return isCleared(lv.id); }).length;
-      var nextLv = null;
-      line.levels.forEach(function (lv, i) {
-        if (!nextLv && isUnlocked(line, i) && !isCleared(lv.id)) nextLv = lv;
-      });
-      var depthText = line.levels.map(function (lv) {
-        return CFG.tierMeta[lv.tier].name + (isCleared(lv.id) ? ' 已通关' : ' 未通关');
-      }).join(' · ');
-      var nextText = nextLv
-        ? '下一步：' + nextLv.title
-        : (clearedInLine === line.levels.length ? '本线已完全掌握' : '');
-
-      return '<article class="card line-card" style="--line-color:' + line.color + '">'
-        + '<header class="line-head">'
-        + '<span class="line-index">' + pad(li + 1) + '</span>'
-        + '<div class="line-titles">'
-        + '<h2 class="line-name">' + esc(line.name) + '</h2>'
-        + '<p class="line-tag">' + esc(line.tag) + '</p>'
-        + '</div>'
-        + '<span class="line-count">' + clearedInLine + ' / ' + line.levels.length + ' 关</span>'
-        + '</header>'
-        + '<p class="line-desc">' + esc(line.desc) + '</p>'
-        + '<div class="node-row">' + line.levels.map(function (lv, i) { return nodeHTML(line, lv, i); }).join('') + '</div>'
-        + '<footer class="line-foot">'
-        + '<span class="line-depth">深度：' + esc(depthText) + '</span>'
-        + '<span class="line-next">' + esc(nextText) + '</span>'
-        + '</footer>'
-        + '</article>';
-    }).join('');
-
-    el('foot').innerHTML =
-      '<span>' + esc(CFG.meta.footNote) + '</span>'
-      + '<span>进度自动保存在本机浏览器（localStorage），刷新页面不会丢失。</span>';
+    el('tracks').innerHTML = CFG.lines.map(trackHTML).join('');
+    el('foot').innerHTML = '<span>' + esc(CFG.meta.footNote) + '</span>'
+      + '<span>进度自动保存在本机浏览器；点击正在脉冲的节点开始挑战。</span>';
   }
 
   /* ============================================================
-   * 视图二：关卡挑战
+   * 挑战流程
    * ============================================================ */
-  function openLevel(levelId) {
-    var found = findLevel(levelId);
-    if (!found) return;
-    if (!isUnlocked(found.line, found.index)) return;
-    state.levelId = levelId;
-    state.result = null;
-    renderLevel();
-    showView('level');
+  var timer = { id: null, left: 0, total: 0 };
+
+  function stopTimer() {
+    if (timer.id) { clearInterval(timer.id); timer.id = null; }
   }
 
-  function renderLevel() {
-    var found = findLevel(state.levelId);
-    if (!found) return;
-    var line = found.line, lv = found.level, idx = found.index;
-    var max = maxScore(lv.tier);
-    var cleared = isCleared(lv.id);
-
-    el('level-crumb').innerHTML =
-      '<span class="crumb-line" style="--line-color:' + line.color + '">' + esc(line.name) + '</span>'
-      + '<span class="crumb-sep">/</span>'
-      + '<span>' + CFG.tierMeta[lv.tier].name + ' · ' + CFG.tierMeta[lv.tier].code + '</span>'
-      + '<span class="crumb-sep">/</span>'
-      + '<span class="crumb-title">' + esc(lv.title) + '</span>';
-    el('level-top-score').innerHTML =
-      '<span class="top-score-label">本关满分</span><span class="top-score-value">' + max + '</span>';
-
-    el('level-head').innerHTML =
-      '<div class="level-head-top">'
-      + '<span class="pill" style="--line-color:' + line.color + '">' + esc(line.name) + ' · ' + CFG.tierMeta[lv.tier].name + '</span>'
-      + (cleared ? '<span class="pill pill-done">已通关</span>' : '<span class="pill pill-ghost">未通关</span>')
-      + '</div>'
-      + '<h2 class="level-title">' + esc(lv.title) + '</h2>'
-      + '<p class="level-goal"><span class="goal-label">学习目标</span>' + esc(lv.goal) + '</p>'
-      + '<div class="level-meta">'
-      + '<div class="meta-item"><span class="meta-label">历史最高得分</span><span class="meta-value">'
-      + (cleared ? state.scores[lv.id] + ' / ' + max : '—') + '</span></div>'
-      + '<div class="meta-item"><span class="meta-label">选择题</span><span class="meta-value">'
-      + lv.choices.length + ' 题 · 占 60%</span></div>'
-      + '<div class="meta-item"><span class="meta-label">简答自评</span><span class="meta-value">'
-      + lv.selfCheck.items.length + ' 项 · 占 40%</span></div>'
-      + '</div>';
-
-    renderQuestions(found);
-    renderSide(found);
-    renderSubmitBar(found);
-    renderResult(found);
+  function paintTimer() {
+    var fill = qs('#timer-fill');
+    var num = qs('#timer-left');
+    if (!fill) return;
+    var ratio = timer.total ? Math.max(0, timer.left) / timer.total : 0;
+    fill.style.width = (ratio * 100) + '%';
+    fill.classList.toggle('is-low', ratio <= 0.3);
+    if (num) num.textContent = Math.ceil(Math.max(0, timer.left)) + 's';
   }
 
-  function renderQuestions(found) {
-    var lv = found.level;
-    var draft = getDraft(lv.id);
-    var r = state.result;
-    // 只有真正提交过（有 score）才展示答案解析，避免未作答时误报错误
-    var judged = !!r && typeof r.score === 'number';
-    var max = maxScore(lv.tier);
-    var perQ = Math.round(max * CFG.scoring.weights.choice / lv.choices.length);
-    var perItem = Math.round(max * CFG.scoring.weights.selfCheck / lv.selfCheck.items.length);
-    var html = '';
-
-    lv.choices.forEach(function (q, qi) {
-      var chosen = draft.choices[qi];
-      var missing = r && r.missing && r.missing.indexOf(qi) >= 0;
-      html += '<div class="card q-card' + (missing ? ' is-missing' : '') + '" data-q="' + qi + '">'
-        + '<div class="q-head">'
-        + '<span class="q-index">Q' + (qi + 1) + '</span>'
-        + '<span class="q-type">选择题</span>'
-        + '<span class="q-score">' + perQ + ' 分</span>'
-        + '</div>'
-        + '<p class="q-text">' + esc(q.q) + '</p>'
-        + '<div class="opts">';
-
-      q.options.forEach(function (opt, oi) {
-        var key = 'choice-' + qi + '-' + oi;
-        var cls = 'opt';
-        if (judged) {
-          if (oi === q.answer) cls += ' is-right';
-          else if (chosen === oi) cls += ' is-wrong';
-        } else if (chosen === oi) {
-          cls += ' is-active';
-        }
-        html += '<label class="' + cls + '" for="' + key + '">'
-          + '<input type="radio" id="' + key + '" name="choice-' + qi + '" value="' + oi + '"'
-          + (chosen === oi ? ' checked' : '') + '>'
-          + '<span class="opt-key">' + String.fromCharCode(65 + oi) + '</span>'
-          + '<span class="opt-text">' + esc(opt) + '</span>'
-          + '</label>';
-      });
-
-      html += '</div>';
-
-      if (judged) {
-        var ok = chosen === q.answer;
-        html += '<div class="feedback ' + (ok ? 'is-ok' : 'is-bad') + '">'
-          + '<span class="feedback-tag">' + (ok ? '回答正确' : '回答错误') + '</span>'
-          + '<span class="feedback-text">正确答案：' + String.fromCharCode(65 + q.answer) + '. '
-          + esc(q.options[q.answer]) + '<br>解析：' + esc(q.explain) + '</span>'
-          + '</div>';
+  function startTimer(seconds) {
+    stopTimer();
+    timer.total = seconds;
+    timer.left = seconds;
+    paintTimer();
+    timer.id = setInterval(function () {
+      timer.left = Math.max(0, timer.left - 0.1);
+      paintTimer();
+      if (timer.left <= 0) {
+        stopTimer();
+        timeUp();
       }
-
-      html += '</div>';
-    });
-
-    /* 简答自评 */
-    var sc = lv.selfCheck;
-    var checkedCount = Object.keys(draft.checks).filter(function (k) { return draft.checks[k]; }).length;
-    html += '<div class="card q-card q-self" data-q="self">'
-      + '<div class="q-head">'
-      + '<span class="q-index">Q' + (lv.choices.length + 1) + '</span>'
-      + '<span class="q-type">简答自评</span>'
-      + '<span class="q-score">' + (max - perQ * lv.choices.length) + ' 分 · 每项约 ' + perItem + ' 分</span>'
-      + '</div>'
-      + '<p class="q-text">' + esc(sc.q) + '</p>'
-      + '<textarea class="note" id="self-note" rows="4" placeholder="写下你的回答（仅保存在本机，不参与机器评分）">'
-      + esc(draft.note) + '</textarea>'
-      + '<div class="self-head">'
-      + '<span class="self-hint">勾选你确实做到的自评项（达成 ≥ 60% 视为达标）</span>'
-      + '<span class="self-count">已勾选 ' + checkedCount + ' / ' + sc.items.length + '</span>'
-      + '</div>'
-      + '<div class="checks">';
-
-    sc.items.forEach(function (item, ii) {
-      html += '<label class="check">'
-        + '<input type="checkbox" data-self="' + ii + '"' + (draft.checks[ii] ? ' checked' : '') + '>'
-        + '<span class="check-text">' + esc(item) + '</span>'
-        + '</label>';
-    });
-
-    html += '</div>';
-
-    if (judged) {
-      var rate = r.checked / sc.items.length;
-      var pass = rate >= CFG.scoring.passRule.selfCheckRate - 1e-9;
-      html += '<div class="feedback ' + (pass ? 'is-ok' : 'is-bad') + '">'
-        + '<span class="feedback-tag">' + (pass ? '自评达标' : '自评未达标') + '</span>'
-        + '<span class="feedback-text">达成率 ' + Math.round(rate * 100) + '%，通关要求 ≥ '
-        + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '%。未做到的项目请回到实际工作里练一遍再回来重评。</span>'
-        + '</div>';
-    }
-
-    html += '</div>';
-
-    el('questions').innerHTML = html;
+    }, 100);
   }
 
-  function renderSide(found) {
-    var line = found.line, lv = found.level;
-    var max = maxScore(lv.tier);
+  function openChallenge(levelId) {
+    var f = findLevel(levelId);
+    if (!f || !isUnlocked(f.line, f.index)) return;
+    stopTimer();
+    session = {
+      levelId: levelId,
+      stage: 'choice',
+      qIndex: 0,
+      combo: 0,
+      maxCombo: 0,
+      correct: 0,
+      wrong: 0,
+      picked: null,
+      locked: false,
+      timedOut: false,
+      usedTime: 0,
+      timeLeft: CFG.scoring.secondsPerChoice,
+      checked: {},
+      note: '',
+      result: null
+    };
+    el('overlay').hidden = false;
+    document.body.classList.add('playing');
+    Audio.unlock();
+    Audio.swoosh();
+    renderStage();
+  }
 
-    el('side-rules').innerHTML =
-      '<h3 class="side-title">得分规则</h3>'
-      + '<div class="rule-rows">'
-      + ruleRow('本关满分', max + ' 分')
-      + ruleRow('选择题', '占 60%（共 ' + Math.round(max * CFG.scoring.weights.choice) + ' 分）')
-      + ruleRow('简答自评', '占 40%（共 ' + Math.round(max * CFG.scoring.weights.selfCheck) + ' 分）')
-      + ruleRow('通关条件', '选择全对 + 自评 ≥ ' + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '%')
+  function closeChallenge() {
+    stopTimer();
+    session = null;
+    el('overlay').hidden = true;
+    document.body.classList.remove('playing');
+    el('stage').innerHTML = '';
+    renderMap();
+  }
+
+  function stageHead(f, stepText) {
+    var lv = f.level;
+    return '<div class="stage-head">'
+      + '<button type="button" class="chip-btn" data-action="exit">退出</button>'
+      + '<div class="stage-title">'
+      + '<span class="stage-line" style="--line-color:' + f.line.color + '">' + esc(f.line.name) + '</span>'
+      + '<span class="stage-sep">/</span>'
+      + '<span class="stage-tier">' + TIER[lv.tier].name + ' · ' + TIER[lv.tier].code + '</span>'
+      + '<span class="stage-sep">/</span>'
+      + '<span class="stage-level">' + esc(lv.title) + '</span>'
       + '</div>'
-      + '<p class="side-note">重复挑战只保留历史最高分，分数不会因重玩而下降。</p>';
+      + '<div class="stage-hud">'
+      + '<span class="combo' + (session.combo >= 2 ? ' is-hot' : '') + '">连击 x' + session.combo + '</span>'
+      + '<span class="stage-step">' + stepText + '</span>'
+      + '</div>'
+      + '</div>';
+  }
 
-    var rows = line.levels.map(function (item, i) {
-      var cleared = isCleared(item.id);
-      var unlocked = isUnlocked(line, i);
-      var statusText = cleared ? '已通关' : (unlocked ? '可挑战' : '未解锁');
-      return '<div class="side-row' + (item.id === state.levelId ? ' is-current' : '') + '">'
-        + '<span class="side-cell">' + CFG.tierMeta[item.tier].name + '</span>'
-        + '<span class="side-cell side-cell-status">' + statusText + '</span>'
-        + '<span class="side-cell side-cell-score">' + (cleared ? state.scores[item.id] + ' / ' + maxScore(item.tier) : '—') + '</span>'
-        + '</div>';
+  function renderStage() {
+    var f = findLevel(session.levelId);
+    if (!f) return;
+    if (session.stage === 'choice') renderChoiceStage(f);
+    else if (session.stage === 'self') renderSelfStage(f);
+    else renderResultStage(f);
+  }
+
+  /* ---------- 阶段一：一题一屏的选择题 ---------- */
+  function renderChoiceStage(f) {
+    var lv = f.level;
+    var q = lv.choices[session.qIndex];
+    var locked = session.locked;
+    var picked = session.picked;
+    var ok = locked && picked === q.answer;
+    var stepText = (session.qIndex + 1) + ' / ' + (lv.choices.length + 1);
+    var pct = locked ? Math.max(0, session.timeLeft) / CFG.scoring.secondsPerChoice * 100 : 100;
+
+    var options = q.options.map(function (text, oi) {
+      var cls = 'opt-card';
+      if (locked) {
+        if (oi === q.answer) cls += ' is-right';
+        else if (oi === picked) cls += ' is-wrong';
+        else cls += ' is-dim';
+      }
+      return '<button type="button" class="' + cls + '" data-opt="' + oi + '"' + (locked ? ' disabled' : '') + '>'
+        + '<span class="opt-key">' + (oi + 1) + '</span>'
+        + '<span class="opt-text">' + esc(text) + '</span>'
+        + '</button>';
     }).join('');
 
-    el('side-progress').innerHTML =
-      '<h3 class="side-title">本线进度</h3>'
-      + '<div class="side-row side-row-head">'
-      + '<span class="side-cell">级别</span><span class="side-cell">状态</span><span class="side-cell side-cell-score">得分</span>'
-      + '</div>'
-      + rows
-      + '<p class="side-note">通关当前级别后自动解锁下一级别。</p>';
-  }
-
-  function ruleRow(label, value) {
-    return '<div class="rule-row"><span class="rule-label">' + esc(label) + '</span>'
-      + '<span class="rule-value">' + esc(value) + '</span></div>';
-  }
-
-  function renderSubmitBar(found) {
-    var lv = found.level;
-    el('submit-bar').innerHTML =
-      '<div class="submit-info" id="submit-hint">'
-      + '选择题需全部答对，自评达成率 ≥ ' + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '% 即通关。'
-      + '</div>'
-      + '<div class="submit-actions">'
-      + '<button type="button" class="btn btn-primary" data-action="submit">提交判定</button>'
-      + '</div>';
-  }
-
-  function renderResult(found) {
-    var line = found.line, lv = found.level, idx = found.index;
-    var box = el('result');
-    var r = state.result;
-    if (!r || typeof r.score !== 'number') { box.hidden = true; box.innerHTML = ''; return; }
-
-    var nextLv = line.levels[idx + 1] || null;
-    var passText = r.pass
-      ? (r.clearedNow ? '本关首次通关，下一级别已解锁。' : '本关已通关（本次得分未超过历史最高分，分数保留最高）。')
-      : '未达标：选择题需全部答对，且自评达成率 ≥ ' + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '%。';
-
-    box.className = 'card result ' + (r.pass ? 'is-pass' : 'is-fail');
-    box.hidden = false;
-    box.innerHTML =
-      '<div class="result-head">'
-      + '<span class="result-badge">' + (r.pass ? '通关' : '未通关') + '</span>'
-      + '<h3 class="result-title">' + esc(lv.title) + '</h3>'
-      + '</div>'
-      + '<div class="result-stats">'
-      + resultStat('本次得分', r.score + ' / ' + r.max)
-      + resultStat('选择题', r.correct + ' / ' + r.questionCount + ' 正确')
-      + resultStat('自评达成', r.checked + ' / ' + r.itemCount + ' 项')
-      + resultStat('历史最高', state.scores[lv.id] !== undefined ? String(state.scores[lv.id]) : '—')
-      + '</div>'
-      + '<p class="result-text">' + esc(passText) + '</p>'
-      + '<div class="result-actions">'
-      + '<button type="button" class="btn btn-ghost" data-action="back">返回地图</button>'
-      + (nextLv && isCleared(lv.id)
-        ? '<button type="button" class="btn btn-primary" data-action="next" data-next="' + nextLv.id + '">挑战下一关：'
-        + esc(nextLv.title) + '</button>'
-        : '')
-      + '<button type="button" class="btn btn-ghost" data-action="retry">再挑战一次</button>'
-      + '</div>';
-  }
-
-  function resultStat(label, value) {
-    return '<div class="result-stat"><span class="stat-label">' + esc(label) + '</span>'
-      + '<span class="stat-value">' + esc(value) + '</span></div>';
-  }
-
-  /* ---------------- 提交判定 ---------------- */
-  function setHint(text, isWarn) {
-    var hint = el('submit-hint');
-    if (!hint) return;
-    hint.textContent = text;
-    hint.className = 'submit-info' + (isWarn ? ' is-warn' : '');
-  }
-
-  function submitLevel() {
-    var found = findLevel(state.levelId);
-    if (!found) return;
-    var lv = found.level;
-    var draft = getDraft(lv.id);
-    var missing = [];
-    lv.choices.forEach(function (q, qi) {
-      if (typeof draft.choices[qi] !== 'number') missing.push(qi);
-    });
-
-    if (missing.length) {
-      state.result = { missing: missing };
-      renderQuestions(found);
-      setHint('还有 ' + missing.length + ' 道选择题未作答，请先完成再提交。', true);
-      var first = document.querySelector('.q-card.is-missing');
-      if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
+    var feedback = '';
+    if (locked) {
+      feedback = '<div class="explain ' + (ok ? 'is-ok' : 'is-bad') + '">'
+        + '<span class="explain-tag">' + (ok ? '正确' : (session.timedOut ? '超时' : '错误')) + '</span>'
+        + '<span class="explain-text"><b>正确答案：' + (q.answer + 1) + '. ' + esc(q.options[q.answer]) + '</b><br>'
+        + esc(q.explain) + '</span>'
+        + '</div>';
     }
 
-    var correct = 0;
-    lv.choices.forEach(function (q, qi) {
-      if (draft.choices[qi] === q.answer) correct += 1;
-    });
-    var checked = lv.selfCheck.items.filter(function (_, ii) { return !!draft.checks[ii]; }).length;
-    var choiceRate = correct / lv.choices.length;
-    var selfRate = checked / lv.selfCheck.items.length;
-    var max = maxScore(lv.tier);
-    var score = Math.round(max * (CFG.scoring.weights.choice * choiceRate + CFG.scoring.weights.selfCheck * selfRate));
+    el('stage').innerHTML = stageHead(f, stepText)
+      + '<div class="timer-row">'
+      + '<div class="timer"><div class="timer-fill' + (locked && pct <= 30 ? ' is-low' : '') + '" id="timer-fill" style="width:' + pct + '%"></div></div>'
+      + '<span class="timer-num" id="timer-left">' + (locked ? '' : CFG.scoring.secondsPerChoice + 's') + '</span>'
+      + '</div>'
+      + '<div class="prompt-card">'
+      + '<span class="prompt-tag">第 ' + (session.qIndex + 1) + ' 题 · 选择题</span>'
+      + '<p class="prompt-text">' + esc(q.q) + '</p>'
+      + '</div>'
+      + '<div class="options">' + options + '</div>'
+      + feedback
+      + '<div class="stage-foot">'
+      + '<span class="stage-tip">' + (locked
+        ? (ok ? '连击 +1，保持手感' : '连击中断，看完解析继续')
+        : '点击选项立即判定 · 也可按键盘 1-4') + '</span>'
+      + '<button type="button" class="btn-primary"' + (locked ? '' : ' hidden') + ' data-action="next">'
+      + (session.qIndex + 1 < lv.choices.length ? '下一题' : '进入实操环节')
+      + '</button>'
+      + '</div>';
+
+    if (locked) {
+      stopTimer();
+    } else {
+      startTimer(CFG.scoring.secondsPerChoice);
+    }
+  }
+
+  function floatBadge(text, tone) {
+    var stage = el('stage');
+    var node = document.createElement('div');
+    node.className = 'float-badge' + (tone ? ' ' + tone : '');
+    node.textContent = text;
+    stage.appendChild(node);
+    setTimeout(function () {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }, 950);
+  }
+
+  function pickOption(oi) {
+    if (!session || session.stage !== 'choice' || session.locked) return;
+    var f = findLevel(session.levelId);
+    var lv = f.level;
+    var q = lv.choices[session.qIndex];
+    stopTimer();
+    session.timeLeft = timer.left;
+    session.usedTime += Math.max(0, CFG.scoring.secondsPerChoice - timer.left);
+    session.picked = oi;
+    session.locked = true;
+    session.timedOut = false;
+
+    if (oi === q.answer) {
+      session.correct += 1;
+      session.combo += 1;
+      session.maxCombo = Math.max(session.maxCombo, session.combo);
+      Audio.correct(session.combo);
+      renderStage();
+      floatBadge(session.combo >= 2 ? '连击 x' + session.combo : '正确 +1', 'is-ok');
+    } else {
+      session.wrong += 1;
+      session.combo = 0;
+      Audio.wrong();
+      renderStage();
+      floatBadge('连击中断', 'is-bad');
+    }
+  }
+
+  function timeUp() {
+    if (!session || session.stage !== 'choice' || session.locked) return;
+    session.timeLeft = 0;
+    session.usedTime += CFG.scoring.secondsPerChoice;
+    session.picked = null;
+    session.locked = true;
+    session.timedOut = true;
+    session.combo = 0;
+    Audio.timeout();
+    renderStage();
+    floatBadge('超时', 'is-bad');
+  }
+
+  function goNext() {
+    if (!session) return;
+    var f = findLevel(session.levelId);
+    var lv = f.level;
+    if (session.qIndex + 1 < lv.choices.length) {
+      session.qIndex += 1;
+      session.picked = null;
+      session.locked = false;
+      session.timedOut = false;
+      Audio.click();
+      renderStage();
+    } else {
+      session.stage = 'self';
+      Audio.click();
+      renderStage();
+    }
+  }
+
+  /* ---------- 阶段二：点亮式实操确认 ---------- */
+  function renderSelfStage(f) {
+    stopTimer();
+    var lv = f.level;
+    var items = lv.selfCheck.items;
+    var checkedCount = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
+    var need = Math.ceil(CFG.scoring.passRule.selfCheckRate * items.length - 1e-9);
+
+    var tiles = items.map(function (text, i) {
+      var on = !!session.checked[i];
+      return '<button type="button" class="tile' + (on ? ' is-on' : '') + '" data-tile="' + i + '">'
+        + '<span class="tile-mark">' + (on ? '✓' : (i + 1)) + '</span>'
+        + '<span class="tile-text">' + esc(text) + '</span>'
+        + '</button>';
+    }).join('');
+
+    el('stage').innerHTML = stageHead(f, (lv.choices.length + 1) + ' / ' + (lv.choices.length + 1))
+      + '<div class="prompt-card is-self">'
+      + '<span class="prompt-tag">实操确认 · 点亮你真的做到的</span>'
+      + '<p class="prompt-text">' + esc(lv.selfCheck.q) + '</p>'
+      + '</div>'
+      + '<div class="tiles">' + tiles + '</div>'
+      + '<div class="self-bar">'
+      + '<span class="self-count">已点亮 <b>' + checkedCount + '</b> / ' + items.length + ' · 通关需 ≥ ' + need + '</span>'
+      + '<input type="text" class="note-input" id="self-note" placeholder="记一句你的做法（可选，不评分）" value="' + esc(session.note) + '">'
+      + '</div>'
+      + '<div class="stage-foot">'
+      + '<span class="stage-tip">选择题已答对 ' + session.correct + ' / ' + lv.choices.length
+      + ' · 最高连击 x' + session.maxCombo + '</span>'
+      + '<button type="button" class="btn-primary" data-action="finish">结算</button>'
+      + '</div>';
+  }
+
+  function toggleTile(i) {
+    if (!session || session.stage !== 'self') return;
+    var f = findLevel(session.levelId);
+    var items = f.level.selfCheck.items;
+    session.checked[i] = !session.checked[i];
+    var on = !!session.checked[i];
+    var tile = qs('.tile[data-tile="' + i + '"]');
+    if (tile) {
+      tile.classList.toggle('is-on', on);
+      var mark = qs('.tile-mark', tile);
+      if (mark) mark.textContent = on ? '✓' : String(Number(i) + 1);
+    }
+    var count = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
+    var countNode = qs('.self-count');
+    if (countNode) {
+      countNode.innerHTML = '已点亮 <b>' + count + '</b> / ' + items.length
+        + ' · 通关需 ≥ ' + Math.ceil(CFG.scoring.passRule.selfCheckRate * items.length - 1e-9);
+    }
+    Audio.tile(on);
+  }
+
+  /* ---------- 阶段三：星级结算 ---------- */
+  function finishLevel() {
+    if (!session || session.stage !== 'self') return;
+    stopTimer();
+    var f = findLevel(session.levelId);
+    var lv = f.level;
+    var max = maxScoreOf(lv.tier);
+    var itemCount = lv.selfCheck.items.length;
+    var checkedCount = Object.keys(session.checked).filter(function (k) { return session.checked[k]; }).length;
+    var choiceRate = session.correct / lv.choices.length;
+    var selfRate = checkedCount / itemCount;
+    var score = Math.round(max * (CFG.scoring.weights.choice * choiceRate
+      + CFG.scoring.weights.selfCheck * selfRate));
     var pass = choiceRate >= CFG.scoring.passRule.choiceRate - 1e-9
       && selfRate >= CFG.scoring.passRule.selfCheckRate - 1e-9;
+    var starCount = pass ? starFor(score / max) : 0;
+    var speed = pass && session.usedTime <= CFG.scoring.secondsPerChoice * lv.choices.length * CFG.scoring.speedRatio;
+    var nextLv = f.line.levels[f.index + 1] || null;
 
-    var prev = state.scores[lv.id];
-    var clearedNow = false;
+    var xpBefore = xpOf(lv.id);
     if (pass) {
-      if (prev === undefined || score > prev) { state.scores[lv.id] = score; saveProgress(); }
-      clearedNow = prev === undefined;
+      var prevScore = state.scores[lv.id];
+      var prevStars = state.stars[lv.id] || 0;
+      state.scores[lv.id] = prevScore === undefined ? score : Math.max(prevScore, score);
+      state.stars[lv.id] = Math.max(prevStars, starCount);
+      saveProgress();
     }
+    var gainedXp = xpOf(lv.id) - xpBefore;
 
-    state.result = {
+    session.result = {
       pass: pass,
       score: score,
       max: max,
-      correct: correct,
+      starCount: starCount,
+      best: isCleared(lv.id) ? state.scores[lv.id] : score,
+      bestStars: state.stars[lv.id] || 0,
+      correct: session.correct,
       questionCount: lv.choices.length,
-      checked: checked,
-      itemCount: lv.selfCheck.items.length,
-      clearedNow: clearedNow,
-      missing: []
+      checked: checkedCount,
+      itemCount: itemCount,
+      speed: speed,
+      gainedXp: gainedXp,
+      nextLevelId: nextLv ? nextLv.id : null,
+      nextLevelTitle: nextLv ? nextLv.title : ''
     };
-
-    renderQuestions(found);
-    renderSide(found);
-    renderResult(found);
-    setHint(pass ? '已通关，可继续挑战下一关或返回地图查看总能力分。' : '未达标，可查看解析后再次提交。', !pass);
-    el('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    session.stage = 'result';
+    renderStage();
   }
 
-  /* ---------------- 事件绑定 ---------------- */
+  function renderResultStage(f) {
+    var r = session.result;
+    var lv = f.level;
+    var stars = '';
+    for (var i = 0; i < 3; i++) {
+      stars += '<span class="star' + (i < r.starCount ? ' is-on' : '')
+        + '" style="animation-delay:' + (0.12 + i * 0.14) + 's">★</span>';
+    }
+
+    var primary;
+    if (r.pass && r.nextLevelId) {
+      primary = '<button type="button" class="btn-primary" data-action="next" data-next="'
+        + r.nextLevelId + '">下一关 · ' + esc(r.nextLevelTitle) + '</button>';
+    } else if (r.pass) {
+      primary = '<button type="button" class="btn-primary" data-action="exit">返回星图</button>';
+    } else {
+      primary = '<button type="button" class="btn-primary" data-action="retry">重来一次</button>';
+    }
+
+    var message = r.pass
+      ? (r.nextLevelId ? '已解锁下一级：' + r.nextLevelTitle : '这条能力线已完全掌握。')
+      : '选择题需全部答对，且实操点亮 ≥ ' + Math.round(CFG.scoring.passRule.selfCheckRate * 100) + '%。';
+
+    el('stage').innerHTML = '<div class="result-stage ' + (r.pass ? 'is-pass' : 'is-fail') + '">'
+      + '<div class="result-head">'
+      + '<span class="result-badge">' + (r.pass ? '通关' : '未达标') + '</span>'
+      + '<h2 class="result-title">' + esc(lv.title) + '</h2>'
+      + (r.speed ? '<span class="speed-badge">极速通关</span>' : '')
+      + '</div>'
+      + '<div class="stars">' + stars + '</div>'
+      + '<div class="result-grid">'
+      + '<div class="result-cell"><span class="cell-label">本次得分</span><span class="cell-value">'
+      + r.score + '<i> / ' + r.max + '</i></span></div>'
+      + '<div class="result-cell"><span class="cell-label">选择题</span><span class="cell-value">'
+      + r.correct + '<i> / ' + r.questionCount + '</i></span></div>'
+      + '<div class="result-cell"><span class="cell-label">实操点亮</span><span class="cell-value">'
+      + r.checked + '<i> / ' + r.itemCount + '</i></span></div>'
+      + '<div class="result-cell"><span class="cell-label">历史最高</span><span class="cell-value">'
+      + r.best + '<i> 分 · ' + r.bestStars + ' 星</i></span></div>'
+      + '</div>'
+      + '<div class="result-xp">' + (r.gainedXp > 0 ? '+' + r.gainedXp + ' XP' : '本次未获得 XP') + '</div>'
+      + '<p class="result-text">' + esc(message) + '</p>'
+      + '<div class="result-actions">'
+      + primary
+      + (r.pass ? '<button type="button" class="chip-btn" data-action="retry">再挑战一次</button>' : '')
+      + (r.pass ? '<button type="button" class="chip-btn" data-action="exit">返回星图</button>' : '')
+      + '</div>'
+      + '</div>';
+
+    if (r.pass) {
+      Audio.pass();
+      for (var k = 0; k < r.starCount; k++) {
+        (function (idx) {
+          setTimeout(function () { Audio.star(idx); }, 240 + idx * 140);
+        })(k);
+      }
+    } else {
+      Audio.fail();
+    }
+  }
+
+  /* ============================================================
+   * 事件绑定
+   * ============================================================ */
   function bindEvents() {
-    /* 地图：点击关卡节点 */
-    el('lines').addEventListener('click', function (e) {
-      var node = e.target.closest('.node');
+    el('tracks').addEventListener('click', function (e) {
+      var node = e.target.closest('.pnode');
       if (!node || node.disabled) return;
-      openLevel(node.getAttribute('data-level'));
+      Audio.unlock();
+      Audio.click();
+      openChallenge(node.getAttribute('data-level'));
     });
 
-    /* 地图：重置进度 */
+    el('btn-sound').addEventListener('click', function () {
+      state.muted = !state.muted;
+      saveProgress();
+      el('btn-sound').textContent = state.muted ? '音效：关' : '音效：开';
+      if (!state.muted) { Audio.unlock(); Audio.click(); }
+    });
+
     el('btn-reset').addEventListener('click', function () {
-      if (!window.confirm('确定要清空全部闯关进度吗？此操作不可撤销。')) return;
+      if (!window.confirm('确定清空全部进度（分数、星级、XP）吗？此操作不可撤销。')) return;
       state.scores = {};
-      state.drafts = {};
+      state.stars = {};
       saveProgress();
       renderMap();
+      Audio.click();
     });
 
-    /* 关卡：返回 */
-    el('btn-back').addEventListener('click', function () {
-      state.result = null;
-      renderMap();
-      showView('map');
-    });
+    el('stage').addEventListener('click', function (e) {
+      var opt = e.target.closest('[data-opt]');
+      if (opt) { pickOption(Number(opt.getAttribute('data-opt'))); return; }
 
-    /* 关卡：选项 / 自评 / 备注 */
-    var questions = el('questions');
+      var tile = e.target.closest('[data-tile]');
+      if (tile) { toggleTile(Number(tile.getAttribute('data-tile'))); return; }
 
-    questions.addEventListener('change', function (e) {
-      var t = e.target;
-      var draft = getDraft(state.levelId);
-      if (t.name && t.name.indexOf('choice-') === 0) {
-        var qi = Number(t.name.split('-')[1]);
-        draft.choices[qi] = Number(t.value);
-      } else if (t.hasAttribute('data-self')) {
-        draft.checks[Number(t.getAttribute('data-self'))] = t.checked;
-      } else {
-        return;
-      }
-      // 答案改动后旧判定失效，避免误导
-      state.result = null;
-      el('result').hidden = true;
-      renderQuestions(findLevel(state.levelId));
-      setHint('答案已更新，请重新提交判定。', false);
-    });
-
-    questions.addEventListener('input', function (e) {
-      if (e.target.id !== 'self-note') return;
-      getDraft(state.levelId).note = e.target.value;
-    });
-
-    /* 结果区按钮 */
-    document.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-action]');
       if (!btn) return;
       var action = btn.getAttribute('data-action');
-      if (action === 'submit') {
-        submitLevel();
-      } else if (action === 'back') {
-        state.result = null;
-        renderMap();
-        showView('map');
-      } else if (action === 'next') {
-        openLevel(btn.getAttribute('data-next'));
-      } else if (action === 'retry') {
-        var draft = getDraft(state.levelId);
-        draft.choices = {};
-        draft.checks = {};
-        state.result = null;
-        renderLevel();
-        el('level-head').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (action === 'exit') closeChallenge();
+      else if (action === 'next' && btn.hasAttribute('data-next')) openChallenge(btn.getAttribute('data-next'));
+      else if (action === 'next') goNext();
+      else if (action === 'finish') finishLevel();
+      else if (action === 'retry') { var id = session.levelId; openChallenge(id); }
+    });
+
+    el('stage').addEventListener('input', function (e) {
+      if (e.target.id === 'self-note' && session) session.note = e.target.value;
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (!session) return;
+      if (e.key === 'Escape') { closeChallenge(); return; }
+      if (session.stage === 'choice') {
+        if (!session.locked && /^[1-4]$/.test(e.key)) {
+          var f = findLevel(session.levelId);
+          var idx = Number(e.key) - 1;
+          if (idx < f.level.choices[session.qIndex].options.length) {
+            e.preventDefault();
+            pickOption(idx);
+          }
+        } else if (session.locked && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          goNext();
+        }
+      } else if (session.stage === 'self' && e.key === 'Enter') {
+        e.preventDefault();
+        finishLevel();
       }
     });
   }
 
   /* ---------------- 启动 ---------------- */
   function init() {
-    state.scores = loadProgress();
+    loadProgress();
     renderMap();
     bindEvents();
-    showView('map');
   }
 
   if (document.readyState === 'loading') {

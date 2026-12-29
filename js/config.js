@@ -12,16 +12,35 @@ window.WQ_CONFIG = {
 
   meta: {
     title: 'Workbuddy Quest',
-    subtitle: '像玩游戏一样掌握工具：每通一关，能力进阶一级',
+    subtitle: '点亮技能轨道，一关一级，直到完全掌握工具',
     contentNotice: '示例内容 · 待替换为真实 Workbuddy 课程',
-    footNote: '当前为 MVP 机制骨架：能力线、关卡、题目全部集中在 js/config.js，替换内容即可上线真实课程。'
+    footNote: '能力线、关卡、题目全部集中在 js/config.js，替换内容即可上线真实课程。'
   },
 
-  /* 计分规则：改这里即可调整难度与分值 */
+  /* 计分与闯关规则：改这里即可调整难度 */
   scoring: {
     baseByTier: { low: 100, mid: 200, high: 300 }, // 各关满分
     weights: { choice: 0.6, selfCheck: 0.4 },      // 选择题 / 自评 的分数占比
-    passRule: { choiceRate: 1, selfCheckRate: 0.6 } // 通关条件：选择全对 + 自评达标率 ≥ 60%
+    passRule: { choiceRate: 1, selfCheckRate: 0.6 }, // 通关条件：选择全对 + 自评达标率 ≥ 60%
+    secondsPerChoice: 30,                          // 每道选择题倒计时（秒），超时判错
+    speedRatio: 0.5,                               // 总用时 ≤ 限时的该比例 → 判定「极速通关」
+    stars: [                                       // 星级阈值（按得分率，从高到低匹配）
+      { min: 0.95, count: 3 },
+      { min: 0.75, count: 2 },
+      { min: 0,    count: 1 }
+    ]
+  },
+
+  /* 等级与称号：XP = Σ(关卡得分 / 10 + 星级 × 10) */
+  leveling: {
+    xpPerLevel: 60,
+    titles: [
+      { min: 11, name: '完全掌握' },
+      { min: 8,  name: '高阶实践者' },
+      { min: 5,  name: '熟练使用者' },
+      { min: 3,  name: '进阶学徒' },
+      { min: 1,  name: '新手' }
+    ]
   },
 
   tierMeta: {
@@ -29,16 +48,6 @@ window.WQ_CONFIG = {
     mid:  { name: '中阶', code: 'L2' },
     high: { name: '高阶', code: 'L3' }
   },
-
-  /* 能力评级：按总能力分占满分的比例划分 */
-  ranks: [
-    { min: 1.0,  name: '完全掌握' },
-    { min: 0.8,  name: '高阶实践者' },
-    { min: 0.55, name: '熟练使用者' },
-    { min: 0.3,  name: '进阶学徒' },
-    { min: 0.01, name: '新手' },
-    { min: 0,    name: '未起步' }
-  ],
 
   lines: [
     /* ---------------- 能力线 01 ---------------- */
